@@ -5,6 +5,41 @@
 
 ---
 
+## 5.6.3（紧急修复：显示器永远停在"启动自检 ready"）
+
+**现象**：进入世界后，自检文字的屏幕跑到 `ready.` 就再也不动了，主界面永远不出现；
+游戏本身不崩、不卡、日志无异常。同一个显示器上**曲线页**的那块屏却正常切到了主界面。
+
+**根因**：5.6 的"内容指纹"只揉进了**数据**（读数、事件、页码），没有**界面阶段**。
+
+```java
+long fp = data.fingerprint();          // 数据
+long efp = eventsFingerprint(events);  // 事件
+if (!animation && !pixelDirty && fp == lastDataFp && efp == lastEventFp
+        && page == lastPageFp) {
+    return;                            // ← 自检跑完切主界面的那一帧，这里全部命中
+}
+```
+
+自检 → 主界面的切换**不伴随任何数据变化**（核心还是那台、读数还是那几个值），
+于是三个条件全中，整帧被当成"没变化"丢掉，屏幕就永远停留在自检的最后一帧。
+曲线页因为 `page == PAGE_GRAPH` 被归进 `animation`，每帧都强制重画，所以不受影响 ——
+这也正好解释了"同一次开机，有的屏正常、有的屏卡死"。
+
+**修法**：
+- 新增 `lastPhase` 字段与 `curStage`（断电 `-1` / 报错页 `-2` / 自检 `0` / 控制台 `1` / 主界面 `2`），
+  整帧跳过的判定里加 `curStage == lastPhase`。
+- 核心页"分区局部重画"的判定里也加 `curStage == lastPhase && lastPhase == PHASE_MAIN`：
+  否则切到主界面的第一帧会在自检画面上叠一层主界面分区，变成花屏。
+- 阶段切换时打一行日志，方便现场确认：
+  `[Screen] jiezhimod:dfc_133_73_395_1a2b stage boot -> console`。
+- 自测新增哨兵：`ScreenCanvas` 必须存在 `lastPhase` / `lastPhase = curStage`，
+  且整帧跳过条件里必须出现 `&& curStage == lastPhase`。
+
+**离线验证**：`canvastest` PARTIAL REPAINT `diff=0`；`selftest` ALL GREEN；`testmain` SEAL OK。
+
+---
+
 ## 5.6.2（紧急修复：进世界后"自检 ready 就卡住/崩溃"）
 
 **现象**：进入世界后显示器自检走到 ready 就不再往下走，随后游戏崩溃。

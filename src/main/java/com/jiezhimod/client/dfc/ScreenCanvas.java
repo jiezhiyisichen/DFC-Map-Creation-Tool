@@ -1,5 +1,6 @@
 package com.jiezhimod.client.dfc;
 
+import com.jiezhimod.JiezhiMod;
 import com.jiezhimod.dfc.DfcFormat;
 import com.jiezhimod.dfc.DfcSnapshot;
 import com.jiezhimod.dfc.DfcWatch;
@@ -219,6 +220,16 @@ public final class ScreenCanvas {
     private long lastDataFp = Long.MIN_VALUE;
     private long lastEventFp = Long.MIN_VALUE;
     private int lastPageFp = -1;
+    /**
+     * 上次重绘时所处的界面阶段（{@link ScreenLayout#PHASE_BOOT} / CONSOLE / MAIN，
+     * 断电 = -1，报错页 = -2）。
+     *
+     * <p>★★★ 这个字段是"屏幕永远停在启动自检 ready"的根因（5.6.3）：
+     * 指纹里只有<b>数据</b>，没有<b>阶段</b>。自检跑完切主界面时服务端数据一个字节都没变，
+     * 于是 {@code fp == lastDataFp && efp == lastEventFp && page == lastPageFp} 三条全中，
+     * 整帧被跳过 —— 屏幕上就永远留着自检的最后一帧。必须把阶段并进指纹。</p>
+     */
+    private int lastPhase = Integer.MIN_VALUE;
     private boolean lastOffline;
     private boolean lastAlert;
     /** 核心页七个分区各自的内容指纹，用来只重画真正变了的那一块 */
@@ -358,6 +369,11 @@ public final class ScreenCanvas {
         long phase = powered ? sinceOnMs : paintMs();
         this.framePhaseMs = phase;
 
+        // 【界面阶段也是画面内容的一部分】断电 / 报错页 / 自检 / 控制台 / 主界面
+        // 是五张完全不同的画面，但它们共用同一份数据快照 —— 只比数据指纹会在
+        // 阶段切换的那一刻全部"命中"，把整帧丢掉（5.6.2 实机：自检 ready 卡死）。
+        int curStage = !powered ? -1 : (faultElapsedMs >= 0L ? -2 : ScreenLayout.phaseAt(sinceOnMs));
+
         // 【断电 = 曲线清零】关机后重新开机是一次"新的一轮观察"，
         // 上一轮的历史留着会让玩家以为关机期间温度还在涨。
         // 同时把采样时刻复位：sinceOnMs 会从 0 重新开始，旧的时刻会让
@@ -381,7 +397,7 @@ public final class ScreenCanvas {
             animation = true;   // 告警闪烁按当前帧相位走，必须跟着刷
         }
         if (!animation && !pixelDirty && fp == lastDataFp && efp == lastEventFp
-                && page == lastPageFp) {
+                && page == lastPageFp && curStage == lastPhase) {
             return;
         }
 
@@ -393,6 +409,7 @@ public final class ScreenCanvas {
                 && ScreenLayout.phaseAt(sinceOnMs) == ScreenLayout.PHASE_MAIN
                 && page == PAGE_CORE && lastPageFp == PAGE_CORE
                 && lastDataFp != Long.MIN_VALUE
+                && curStage == lastPhase && lastPhase == ScreenLayout.PHASE_MAIN
                 && offlineNow == lastOffline && alertNow == lastAlert) {
             mask = dirtyCoreRegions(data, events);
             if (mask != 0) {
@@ -415,6 +432,12 @@ public final class ScreenCanvas {
         }
         this.lastPaintMs = nowWall;
         lastBucket = bucket;
+        // 【阶段切换打一行日志】玩家反馈"卡在 ready"时，这行能直接看出屏幕到底
+        // 有没有从 boot 走到 main；每块屏每次开机最多两三行，不会刷屏。
+        if (curStage != lastPhase) {
+            JiezhiMod.warn("[Screen] {} stage {} -> {}", location, stageName(lastPhase), stageName(curStage));
+        }
+        lastPhase = curStage;
         lastDataFp = fp;
         lastEventFp = efp;
         lastPageFp = page;
@@ -487,6 +510,24 @@ public final class ScreenCanvas {
 
 
     // ==================== 局部刷新：指纹与分区 ====================
+
+    /** 阶段名，只给日志用（数字看着太费劲） */
+    private static String stageName(int s) {
+        switch (s) {
+            case -2:
+                return "fault";
+            case -1:
+                return "off";
+            case ScreenLayout.PHASE_BOOT:
+                return "boot";
+            case ScreenLayout.PHASE_CONSOLE:
+                return "console";
+            case ScreenLayout.PHASE_MAIN:
+                return "main";
+            default:
+                return String.valueOf(s);
+        }
+    }
 
     private static long eventsFingerprint(List<String> events) {
         long h = 0x9E3779B9L;

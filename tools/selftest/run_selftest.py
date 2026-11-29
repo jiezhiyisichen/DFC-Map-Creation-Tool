@@ -1496,6 +1496,19 @@ def main():
         return 1
     print("      upload buffer: cached IntBuffer view (no per-upload asIntBuffer)")
 
+    # ---- ★★★ 内容指纹必须包含"界面阶段"（5.6.3 实机：自检 ready 后永远卡住）----
+    # 自检 → 主界面的那一刻，服务端数据一个字节都没变；如果指纹只比数据，
+    # `fp == lastDataFp && efp == lastEventFp && page == lastPageFp` 三条全中，
+    # 整帧被当成"没变化"跳过 —— 屏幕上永远留着自检的最后一帧 ready。
+    if "lastPhase" not in canvas_src or "lastPhase = curStage" not in canvas_src:
+        print("      ScreenCanvas: 内容指纹必须包含界面阶段（lastPhase / curStage），"
+              "否则自检 ready 后切不进主界面")
+        return 1
+    if "&& curStage == lastPhase" not in canvas_src:
+        print("      ScreenCanvas: 整帧跳过条件里必须比对 curStage（断电/报错/自检/控制台/主界面）")
+        return 1
+    print("      repaint fingerprint includes stage (off/fault/boot/console/main)")
+
     print("      stability scale=20 + per-unit normalization + dirty-region repaint/upload")
 
     # ---- 中栏表盘"一块盘只归一个量"哨兵 -------------------------------------
