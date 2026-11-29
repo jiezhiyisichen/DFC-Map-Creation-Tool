@@ -17,6 +17,8 @@
 7. [日常提交与发布](#7-日常提交与发布)
 8. [故障排查速查表](#8-故障排查速查表)
 9. [命令速查卡](#9-命令速查卡)
+10. [本项目实际用的上传 / 发布流程](#10-本项目实际用的上传--发布流程)
+11. [下载站（dfc-hub）的标签体系](#11-下载站dfc-hub的标签体系)
 
 ---
 
@@ -606,6 +608,306 @@ ssh -T git@gitee.com
 
 ---
 
+## 10. 本项目实际用的上传 / 发布流程
+
+> 这一节不是通用教程，是**本机（Windows + Git Bash）真实跑过并踩过坑的那套流程**，
+> 换项目时照着替换仓库名与版本号即可。
+
+### 10.1 固定的仓库与本机配置
+
+| 项 | 实际值 |
+|---|---|
+| GitHub 代码仓库（`origin`） | `https://github.com/jiezhiyisichen/DFC-Map-Creation-Tool.git` |
+| Gitee 代码仓库（`gitee`） | `https://gitee.com/yi-sichen-jiezhi/DFC-Map-Creation-Tool.git` |
+| 分支 | `main`（两边一致） |
+| 下载站仓库 | `https://github.com/jiezhiyisichen/dfc-hub.git`（本地在 `E:/pages-dfc-hub`） |
+| 线上下载站 | <https://dfc-hub.pages.dev/>（Cloudflare Pages，项目名 `dfc-hub`） |
+| Git 安装位置 | `E:/Program Files/workbuddy/resources/vendor/PortableGit`（不是 `~/.workbuddy/binaries`） |
+| `gh` CLI | **没有装**，发 Release 一律走 Python 脚本 |
+
+**仓库内必须设好的 Git 配置**（本机只设其中一条仍会失败）：
+
+```bash
+git config http.sslBackend schannel
+git config http.schannelCheckRevoke false
+# 不设会在 push 时报 CRYPT_E_NO_REVOCATION_CHECK
+```
+
+**提交署名**（踩过归属错人的大坑）：
+
+```bash
+git config user.name  "jiezhiyisichen"
+git config user.email "210863655+jiezhiyisichen@users.noreply.github.com"
+```
+
+> ⚠️ **绝对不要用 `jiezhi@users.noreply.github.com`**。那是 2017-07-18 前注册账号的旧式无 id 形式，
+> 现在恰好属于一位名叫 `Jiezhi` 的**陌生人**（id 3399929），写了就会把提交算到他头上。
+> 判断归属：`curl -s https://api.github.com/repos/jiezhiyisichen/DFC-Map-Creation-Tool/commits`，
+> 看顶层 `author.login` 是否为 `jiezhiyisichen`（`null` = 无归属）。
+
+**凭据**：GitHub 与 Gitee 的令牌都缓存在 **Windows 凭据管理器**（Git Credential Manager），
+所以 `git push origin main` / `git push gitee main` 不再交互登录。
+Gitee 令牌另有一份本地备忘在 `.workbuddy/memory/gitee_token.txt`（整个 `.workbuddy/` 已被 `.gitignore` 排除，
+永不进仓库 / jar）。**令牌原文绝不写进任何会被提交的文件，也不写进本文。**
+
+### 10.2 发版时的完整顺序（我实际跑的 9 步）
+
+#### 第 1 步：构建与校验（改过代码或资源都要跑）
+
+```bash
+cd /d/forge-1.12.2-14.23.5.2864-mdk
+./gradlew.bat build --offline
+java -jar tools/proguard-7.4.2/lib/proguard.jar @tools/proguard.pro
+python tools/seal_inject.py tools/obf.jar build/libs/jiezhi-1.12.2-dfcmaptools-<版本>.jar
+python tools/check_stackmap.py build/libs/jiezhi-1.12.2-dfcmaptools-<版本>.jar
+cmd //c "tools\\testmain\\run_test.bat"
+python tools/selftest/run_selftest.py
+```
+
+四道门全过才算可发：`check_stackmap` = OK、`TestMain` = `SEAL OK`、自测 `ALL GREEN 且 EXIT=0`、
+seal 的 `self-check OK`。**纯资源改动也必须重跑**（jar 内置 H_rest 哈希，漏跑进游戏必崩 integrity check）。
+
+#### 第 2 步：提交（不要用内联长消息）
+
+```bash
+git status
+git add -A
+printf 'release: v<版本> 说明\n\n- 改动 1\n- 改动 2\n' > /tmp/msg.txt
+git commit -F /tmp/msg.txt
+```
+
+`git commit -m "很长的一句话…"` 在本机 Git Bash 里会被引号截断，导致提交失败但 tag 照打、
+tag 落到错误的 commit 上 —— 所以发版提交**一律 `-F 文件`**。
+
+#### 第 3 步：推代码与标签到两个平台
+
+```bash
+git push origin main
+git push gitee  main
+
+git tag -a v<版本> -m "v<版本>"
+git push origin v<版本>
+git push gitee  v<版本>
+```
+
+GitHub 走代理偶发 `CONNECT tunnel failed, response 502` / `schannel: server closed abruptly`，
+绕开代理再推（Gitee 一直正常）：
+
+```bash
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+  git -c http.proxy= push origin main
+```
+
+> **先推代码、再建 Release**：Release 里引用的 tag 必须已经在远端存在，否则 GitHub API 会报错或建出空壳。
+
+#### 第 4 步：建 GitHub Release 并传 jar
+
+本机没有 `gh` CLI，用 `tools/gh_release.py`（令牌从凭据管理器读，**不落盘、不打印**）：
+
+```bash
+python tools/gh_release.py <tag> <jar路径> "<标题>" <正文文件>
+# 例：python tools/gh_release.py v3.9 build/libs/jiezhi-1.12.2-dfcmaptools-3.9.jar "v3.9 正式版" /tmp/body.md
+```
+
+它内部做的事：
+
+1. `git credential fill` 取 `github.com` 的令牌（`gho_` / `ghp_` 开头，需 `repo` 权限）；
+2. `GET /user` 先验证令牌有效并打印归属账号；
+3. `POST /repos/<owner>/<repo>/releases` 建发行版（tag 含 `beta` 时自动 `prerelease=true`）；
+4. `POST https://uploads.github.com/.../assets?name=<文件名>` 上传 jar。
+
+不用脚本时的 curl 备选（本机证书链要加 `--ssl-no-revoke`）：
+
+```bash
+curl --ssl-no-revoke -H "Authorization: token $TOKEN" \
+  -H "Accept: application/vnd.github+json" \
+  --data-binary @release.json https://api.github.com/repos/jiezhiyisichen/DFC-Map-Creation-Tool/releases
+```
+
+#### 第 5 步：建 Gitee 发行版并传 jar
+
+**Gitee OpenAPI v5 只认 OAuth2 的 `access_token`** —— 拿账号密码做 Basic Auth 会返回
+`401 Unauthorized: Access token does not exist`。账号密码只能用于 `git push` 的 HTTPS 认证，
+不能用于 API。
+
+```bash
+python tools/seal_tmp/gitee_release.py "$(cat .workbuddy/memory/gitee_token.txt)"
+```
+
+- 令牌只从 `GITEE_TOKEN` 环境变量或命令行参数读，**绝不落盘、绝不写进 `.git/config`**；
+- 正文文件（例如 `tools/seal_tmp/gitee_body_3x.md`）里写这次的更新说明；
+- 流程：`GET /releases/tags/<tag>` → 命中就复用，否则 `POST /releases` →
+  `POST /releases/{id}/attach_files`（multipart，字段名固定 `file`）；
+- **脚本默认按正式版发**（`prerelease=false`）。测试版要显式设：
+  ```bash
+  GITEE_TAG_SUFFIX="-beta" GITEE_RELEASE_NAME="v4.0 测试版" \
+    python tools/seal_tmp/gitee_release.py "$TOKEN"
+  ```
+  以前脚本写死 `-beta`，3.9 转正时差点让正式版在 Gitee 上挂测试标。
+- ★ Gitee API 的坑：`GET /releases/tags/<tag>` 在**该 tag 没有发行版时也回 200**，
+  body 是字面量 `null`。判断"已存在"必须写 `isinstance(d, dict) and "id" in d`，
+  否则 `rel.get()` 直接 `AttributeError`。
+
+Gitee 发行版页面形如 `https://gitee.com/yi-sichen-jiezhi/DFC-Map-Creation-Tool/releases/tag/v3.9`。
+
+#### 第 6 步：回取校验（不能省）
+
+发完 Release 后，**从公开下载地址把 jar 再下一遍**：
+
+```bash
+sha256sum 本地.jar 下载的.jar        # 必须一致
+cmd //c "tools\\testmain\\run_test.bat"   # 对下载件跑，必须 SEAL OK
+```
+
+只有这一步过了才算发布成功 —— 上传过程中损坏、传错文件、传成未封印版本，都能在这里拦住。
+
+#### 第 7 步：同步下载站
+
+```bash
+cd /e/pages-dfc-hub          # Git Bash 路径；Python 脚本里要写 E:/pages-dfc-hub
+GITHUB_TOKEN=... GITEE_TOKEN=... npm run sync
+npm run smoke                # 必须 ALL GREEN（含 major 徽章顺序与不变式）
+git add . && git commit -F /tmp/msg.txt && git push origin main
+```
+
+★ **两个令牌必须同时给**。只给 GitHub 令牌时，匿名额度一挂，脚本会退化成"只用 Gitee"，
+页面就只剩 Gitee 线路，体积与说明也一起丢了。本地同步完成后，`git push origin main`
+触发站点的 GitHub Actions。
+
+#### 第 8 步：Cloudflare Pages 自动部署（无需手工操作）
+
+站点仓库的 `.github/workflows/deploy.yml` 会做：拉 GitHub + Gitee 两边 Release（按 tag 合并）→
+生成 `assets/data/releases.json` 和 `releases.js` → 数据有变化就自动提交回仓库（提交信息带 `[skip ci]`
+防死循环）→ `npm run build` 生成 `dist/` → `wrangler pages deploy dist`。
+
+- 触发：每小时一次（`cron: 7 * * * *` UTC）、推 `main`、或 Actions 页面手动 Run workflow；
+- 站点仓库需要两个 Secret：`CLOUDFLARE_API_TOKEN`（权限 **Account · Cloudflare Pages · Edit**）与
+  `CLOUDFLARE_ACCOUNT_ID`；可选 Variable `CLOUDFLARE_PROJECT_NAME`（默认 `dfc-hub`）；
+- Cloudflare Pages 项目名必须是 `dfc-hub`，默认域名才是 `dfc-hub.pages.dev`；
+- **单文件上限 25 MB**，超了部署失败；地图整合包走 123 云盘，不放 Release / 本站。
+
+#### 第 9 步：文档收尾
+
+README 徽章里的版本号、`CHANGELOG.md`、官网说明文字要一起更新；确认 `git push origin main`
+已把这几个改动带上。
+
+### 10.3 本机专属坑（都实际撞过）
+
+| 坑 | 处理 |
+|---|---|
+| `git commit -m "长消息"` 被引号截断 | 改用 `git commit -F 文件` |
+| Git Bash heredoc 把 `\/` 转成 `//`，正则全废 | 写 JS / 正则时用脚本文件，别走 heredoc |
+| `E:\pages-dfc-hub` 在工作区外，`Write`/`Edit` **报成功但不落盘** | 一律走 Bash + python，每处替换 `assert old in s` |
+| Python 打不开 `/e/pages-dfc-hub` | Python 里写 `E:/pages-dfc-hub`（Git Bash 路径只给 shell 用） |
+| 代理 502 / schannel 证书吊销失败 | 见 10.2 第 3 步与第 8 节 |
+| 历史里曾误提交敏感内容 | 已用**删库重建**解决（旧 commit 全 404），脚本 `tools/seal_tmp/rebuild_repo.py` 可复用；本项目 GitHub 凭据**没有 `delete_repo` 权限**，删库必须在网页 Settings → Danger Zone 手动做 |
+| `/contributors` 数据不刷新 | 它是异步聚合 + CDN 缓存；`GET /repos/<R>/stats/contributors` 返回 202 = 已排队重算；WebFetch 同 URL 有 15 分钟缓存，重查要换参数 |
+| 网页扫描"搜不到"的假阴性 | curl 可能失败而循环读到上一次的旧文件；每页先删旧文件，再校验 `HTTP 2xx + 体积 + 对照串命中 > 0`，否则标记"下载失败，不计入结论" |
+
+---
+
+## 11. 下载站（dfc-hub）的标签体系
+
+下载站**不手填标签**。它从 GitHub Release 与 Gitee 发行版的
+**tag、标题、说明前三部分**自动推断四类标记。规则只有一份：
+站点仓库的 `scripts/release-labels.mjs`（`sync-releases.mjs` 与 `sync-mods.mjs` 共用），
+本体和附属 mod 的判定完全一致。
+
+### 11.1 四类标记
+
+| 类别 | 取值 | 性质 | 作用 |
+|---|---|---|---|
+| `channel` | `release` / `beta` / `preview` | **三选一** | 决定卡片主色与筛选 |
+| `hotfix` | true / false | 叠加，任意通道 | 红色「紧急修复」 |
+| `major` | true / false | 叠加，**仅限正式版** | 蓝色「重大更新」 |
+| `unstable` | true / false | 叠加，任意通道 | 橙色虚线「不稳定」 |
+
+### 11.2 通道判定（`detectChannel`）
+
+| Tag 形态 | 归类 | 站点标识 |
+|---|---|---|
+| `v3.6`、`3.6`、`v1.0-release` | 正式版 | 绿 · RELEASE |
+| `v3.7-beta`、`v3.7-beta.2` | 测试版 | 琥珀 · BETA |
+| `v3.7-preview`、`-alpha`、`-rc`、`-snapshot`、勾了 Pre-release | 预览版 | 紫 · PREVIEW |
+
+Tag 没写通道后缀时，再看**标题结尾**的显式措辞：`… + 测试版` / `… beta` → 测试版，
+`… 预览版` / `… preview` → 预览版，其余为正式版。只认结尾，避免正文里随口提到被带偏。
+
+### 11.3 三个叠加标签的判定
+
+| 标签 | Tag 命中 | 标题命中 | 说明命中 |
+|---|---|---|---|
+| **紧急修复** `hotfix` | `v3.9.1-hotfix`、`v3.9.1-hotfix-beta`、`v3.9.1-beta-hotfix`、`v3.9.1-fix` | 含「紧急修复」或 `hotfix` | 前 200 字含「紧急修复版」或 `hotfix` |
+| **重大更新** `major` | `v3.10-major`、`v3.10-major-release` | 含「重大更新」「重大版本」或 `major` | 前 200 字含「重大更新」「重大版本」 |
+| **不稳定** `unstable` | `v4.0-unstable`、`v4.0-experimental`、`exp`、`nightly`、`dev`（如 `v4.0-beta-dev`） | 含「不稳定」「实验版」「实验性」或 `unstable` / `experimental` | 前 200 字含「不稳定版」「实验性版本」 |
+
+关键约束：
+
+- **`major` 只在 `channel === "release"` 时生效**。`v3.10-major` 打蓝标；
+  `v3.10-major-beta` 因为是测试版，**不会**打标。转正时直接发正式版并在 Tag / 标题写明即可。
+- `hotfix` 的说明只认「紧急修复版」这类明确措辞；普通"修复了某个崩溃"不会误判。
+- `-alpha` / `-snapshot` 已算预览版通道，`unstable` 再单独叠，两个标可以同时出现。
+
+### 11.4 徽章顺序与显示
+
+页面上的徽章**顺序固定**（`assets/js/downloads.js`）：
+
+```
+紧急修复 → 重大更新 → 不稳定 → 通道徽章（正式版/测试版/预览版） → 最新 → 本站上传
+```
+
+示例组合：
+
+- `v3.9`（正式版 + 重大更新）→ `重大更新` `正式版`
+- `v3.9.1-hotfix`（正式版 + 紧急修复）→ `紧急修复` `正式版`
+- `v3.9.1-hotfix-beta`（测试版 + 紧急修复）→ `紧急修复` `测试版`
+- `v4.0-beta-unstable`（测试版 + 不稳定）→ `不稳定` `测试版`
+
+筛选 URL 互相叠加：`?nature=hotfix&channel=beta`、`?nature=major`、`?nature=unstable`。
+旧的 `?hotfix=1` 仍然兼容。Release 标题开头重复的 tag 会被 `displayName()` 剥掉，不会显示两遍。
+
+### 11.5 数据字段与验证
+
+`sync-releases` 产出的数据里能直接核对：
+
+```jsonc
+{
+  "counts": { "all": 17, "release": 6, "beta": 11, "preview": 0,
+              "hotfix": 2, "major": 1, "unstable": 0 },
+  "latest": {
+    "release": { "tag": "v3.9", "channel": "release",
+                 "hotfix": false, "major": true, "unstable": false,
+                 "name": "v3.9 正式版 · 重大更新", "...": "..." }
+  }
+}
+```
+
+同步前后各跑一次：
+
+```bash
+npm run sync     # 终端会打印"[sync] 识别到 N 个重大更新版本 …"
+npm run smoke    # 必须 ALL GREEN
+```
+
+`smoke-downloads.mjs` 会盯死这些不变式：
+
+- 至少识别出一个 `major`，且**所有 major 的 channel 都是 release**；
+- 最新正式版本身带 major 徽章；
+- 页面渲染出 `badge--major` 与文案 `重大更新`，且**排在通道徽章之前**；
+- `?nature=major` 结果里不含 beta 徽章；
+- 默认主下载地址是 Gitee、GitHub 作为备用按钮；只有 Gitee 有时不凭空出现备用按钮。
+
+### 11.6 附件与双源镜像
+
+- 工具只认 `.jar`；`-sources.jar` / `-javadoc.jar` / `-dev.jar`、名字带 `src`/`源码` 的压缩包、
+  Gitee 自动生成的源码包（URL 含 `/archive/refs/`）会被丢弃。
+- GitHub 与 Gitee 的发行版**按 tag 合并**：同一个 jar 会挂上 `mirrors.gitee` 线路，
+  站点上显示「线路 Gitee」并给「GitHub 备用」按钮；两边版本取并集。
+- 后台手工上传的本地包在 `public/downloads/`，条目带 `LOCAL` 标记、不显示 GitHub 链接；
+  Cloudflare Pages 单文件上限 25 MB。
+
+---
+
 ## 附：检查清单（照着打勾就不会漏）
 
 **上传前**
@@ -626,3 +928,13 @@ ssh -T git@gitee.com
 - [ ] 提交记录里的作者名/邮箱正确
 - [ ] 默认分支与本地一致（`main`）
 - [ ] Release 附件已上传（如果这次是发版）
+
+**发版与下载站**
+- [ ] 四道校验全过：stackmap OK / `SEAL OK` / 自测 ALL GREEN / seal self-check OK
+- [ ] 提交用 `git commit -F 文件`，没有用会截断的 `-m "长消息"`
+- [ ] 先把代码和 tag 推到两个平台，再建 Release
+- [ ] GitHub Release 与 Gitee 发行版都建了；测试版给了 `GITEE_TAG_SUFFIX="-beta"`
+- [ ] 从**公开下载地址**回取 jar 比对 sha256，并对下载件跑 TestMain = `SEAL OK`
+- [ ] 下载站同步时 `GITHUB_TOKEN` 与 `GITEE_TOKEN` **同时**提供，`npm run smoke` ALL GREEN
+- [ ] 打了「重大更新」的版本**确实是正式版**（major 不能挂在 beta 上）
+- [ ] README 徽章版本号 / CHANGELOG / 官网说明已同步
