@@ -295,7 +295,7 @@ public final class LabelLayout {
                 if (!ScreenLayout.online(d)) {
                     return L_MUTE;
                 }
-                int lv = DfcFormat.stabLevel(DfcFormat.stabilizationRatio(d.stabilization));
+                int lv = DfcFormat.stabLevel(DfcFormat.stabilizationRatio(d.stabilization, d.stabilizers));
                 return lv == 2 ? L_CRIT : lv == 1 ? L_WARN : L_OK;
             }
             case M_COLLAPSE: {

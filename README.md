@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://minecraft.net"><img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-1.12.2-62B47A?style=flat-square"></a>
   <a href="https://files.minecraftforge.net/net/minecraftforge/forge/index_1.12.2.html"><img alt="Forge" src="https://img.shields.io/badge/Forge-14.23.5.2864-5A8DEE?style=flat-square"></a>
-  <img alt="Version" src="https://img.shields.io/badge/版本-5.6-FF6BD6?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/版本-5.6.2-FF6BD6?style=flat-square">
   <img alt="Java" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
   <img alt="Side" src="https://img.shields.io/badge/端-客户端%20%2B%20服务端-FFC55C?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/许可证-署名·非商业-94E2BE?style=flat-square">
@@ -270,6 +270,7 @@
 | **运行时长温度归零清零** | 一停堆就重新计时 |
 | **未到 100°C = 离线** | 整屏改画「离线」页 |
 | **0 度 + 0 稳定度不显示危急** | 冷堆的 0% 是"没开机"，不是稳定度崩了 |
+| **稳定度按作者口径显示** | 原始累加值 ×100（4 台 SL 满配显示 2000.00%）；告警等级则按**当前在线台数**归一，掉一台仍算满配，不误报危急 |
 | **重新加载存档会重启所有屏幕** | 重进存档 / 换维度 / 重载区块后，屏幕重走一遍 `节枝OS → 自检 → 主界面` |
 | **核心开始炸时整屏报错 301** | 坍缩度一离开 0（爆炸倒计时启动）就整屏改画「错误 301 · 与核心失去连接」，停留 **4 秒**后自动重启屏幕 |
 

@@ -119,27 +119,47 @@ public final class DfcFormat {
      * 其中 watts∈[1,100]，透镜 fieldMod 为 blank 0.5 / booster 0.8 / limiter 1.5 /
      * omega 5.0 / safe 8.0。
      *
-     * 满标度取 10 的依据是作者自己的 GUI：稳定度进度条宽度 =
-     * {@code clampedLerp(0, 70, sqrt(stab / 10))} —— stab = 10 时正好 70px 满格
-     * （两台 omega 透镜的稳定器 = 5.0 + 5.0 = 10，条刚好画满）。
-     *
-     * 早期版本直接把它当 0~1 比值送进 {@code percent()} 再夹到 999，
-     * 于是永远显示 999% —— 这就是"监测有问题"里最扎眼的那一处。
+     * 【2026-11-22 修正】作者口径的悬浮提示直接写 {@code Stabilization: 2000%}，
+     * 也就是把原始累加值 **×100** 显示、不封顶。我们这边以前把它按"满标度 10"
+     * 归一化成 100%，玩家看到的是"我们屏上 100%，作者 GUI 2000%"，对不上。
+     * 现在**显示值改成作者口径**（原始值 ×100），而**告警等级**另用
+     * {@link #stabilizationRatio(double, int)} 按当前在线稳定器台数归一化 ——
+     * 这两件事必须分开显示与判定，不能混为一个百分比。
      */
-    public static final double STAB_FULL_SCALE = 10.0D;
+    public static final double STAB_FULL_SCALE = 20.0D;
+    /** 每台稳定器贡献的满标度（4 台 × 5 = 20，正好是作者 GUI 的 2000%） */
+    public static final double STAB_PER_STABILIZER = 5.0D;
 
-    /** 稳定度 -> 0~1 的饱满度（以 {@link #STAB_FULL_SCALE} 为满，超出夹住） */
-    public static double stabilizationRatio(double stabilization) {
-        double r = stabilization / STAB_FULL_SCALE;
+    /**
+     * 当前配置下的满标度。掉一台稳定器就从 20 降到 15 —— 否则 3 台满负荷
+     * 会被误判成"只有 75% 稳定度 = 危急"。
+     */
+    public static double stabilizationFullScale(int stabilizers) {
+        if (stabilizers <= 0) {
+            return STAB_FULL_SCALE;   // 台数读不到时按满配 4 台算，不瞎缩
+        }
+        return Math.min(STAB_FULL_SCALE,
+                Math.max(1, stabilizers) * STAB_PER_STABILIZER);
+    }
+
+    /** 稳定度 -> 0~1 的饱满度（按当前台数归一，超出夹住） */
+    public static double stabilizationRatio(double stabilization, int stabilizers) {
+        double r = stabilization / stabilizationFullScale(stabilizers);
         if (r < 0.0D) {
             return 0.0D;
         }
         return r > 1.0D ? 1.0D : r;
     }
 
-    /** 稳定度百分比（以 {@link #STAB_FULL_SCALE} 为 100%） */
+    /** 台数未知时的兜底（按满配 4 台） */
+    public static double stabilizationRatio(double stabilization) {
+        return stabilizationRatio(stabilization, 0);
+    }
+
+    /** 作者口径的百分比：原始值 ×100，不夹到 100% */
     public static String stabilization(double stabilization) {
-        return percent(stabilizationRatio(stabilization));
+        double v = Math.max(0.0D, stabilization);
+        return String.format(java.util.Locale.ROOT, "%.2f%%", v * 100.0D);
     }
 
     /**
@@ -233,15 +253,18 @@ public final class DfcFormat {
     }
 
     /**
-     * 稳定度等级：0 正常 / 1 警告（&lt;99%）/ 2 危急（&lt;90%）。
-     * 入参必须是**归一化后的 0~1 饱满度**（即 {@link #stabilizationRatio} 的返回值），
-     * 不是 {@code getDFCStabilization()} 的原始累计值。
+     * 稳定度等级：0 正常 / 1 警告（&lt;80%）/ 2 危急（&lt;50%）。
+     *
+     * <p>入参必须是**按当前台数归一化后的 0~1 饱满度**
+     * （即 {@link #stabilizationRatio(double, int)} 的返回值），不是原始累计值。
+     * 阈值从 90%/99% 放宽的原因是：稳定度是逐 tick 累加、掉一台后会缓慢回落，
+     * 老阈值让"3 台仍在工作、只是没到理论峰值"的堆一直挂红，操作员会脱敏。</p>
      */
     public static int stabLevel(double stabilization01) {
-        if (stabilization01 < 0.90D) {
+        if (stabilization01 < 0.50D) {
             return 2;
         }
-        if (stabilization01 < 0.99D) {
+        if (stabilization01 < 0.80D) {
             return 1;
         }
         return 0;

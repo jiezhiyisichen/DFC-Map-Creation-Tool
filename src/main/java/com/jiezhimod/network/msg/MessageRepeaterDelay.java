@@ -17,6 +17,16 @@ import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
  */
 public class MessageRepeaterDelay implements IMessage {
 
+    /**
+     * {@code ticks == REQUEST} 表示"把当前延迟告诉我"。
+     *
+     * <p>【为什么需要这一路】界面显示的是客户端本地镜像，而镜像只在**区块加载**时
+     * 从 {@code SPacketChunkData} 拿到一次。重新进世界 / 区块被卸载过 / 别人改过之后，
+     * 界面上读到的就是旧值 —— 表现为"我明明改过，重开又变回去了"。
+     * 打开界面时发一个请求，服务端把权威值推回来，显示就永远是对的。</p>
+     */
+    public static final int REQUEST = -1;
+
     private BlockPos pos = BlockPos.ORIGIN;
     private int ticks;
 
@@ -26,6 +36,15 @@ public class MessageRepeaterDelay implements IMessage {
     public MessageRepeaterDelay(BlockPos pos, int ticks) {
         this.pos = pos;
         this.ticks = ticks;
+    }
+
+    /** 请求服务端把当前延迟发回来 */
+    public static MessageRepeaterDelay request(BlockPos pos) {
+        return new MessageRepeaterDelay(pos, REQUEST);
+    }
+
+    public boolean isRequest() {
+        return this.ticks == REQUEST;
     }
 
     @Override
@@ -64,8 +83,14 @@ public class MessageRepeaterDelay implements IMessage {
                 if (!(te instanceof TileAdvancedRepeater)) {
                     return;
                 }
+                TileAdvancedRepeater tile = (TileAdvancedRepeater) te;
+                if (msg.isRequest()) {
+                    // 只回给请求者：把服务端那份权威值原样推回去
+                    player.connection.sendPacket(tile.getUpdatePacket());
+                    return;
+                }
                 // setDelay 内部会钳范围、重算并同步给所有看得到的客户端
-                ((TileAdvancedRepeater) te).setDelay(msg.ticks);
+                tile.setDelay(msg.ticks);
             });
             return null;
         }

@@ -74,11 +74,18 @@ public class GuiAdvancedRepeater extends GuiContainer {
     private static final int COLOR_MUTED = 0xFF6E7A86;
 
     private final BlockPos pos;
-    private final TileAdvancedRepeater tile;   // 可能为 null（方块已被拆）
 
     private GuiTextField valueField;
     /** 当前编辑单位：true = 秒，false = tick */
     private boolean unitSeconds;
+
+    /**
+     * 输入框里的数字是否被玩家改过。
+     *
+     * <p>没改过时每刻跟着方块实体刷新 —— 打开界面时本地镜像可能还是旧值，
+     * 服务端把权威值推回来之后界面能立刻纠正，而不会把玩家正在输入的内容冲掉。</p>
+     */
+    private boolean edited;
 
     /** 底部提示（应用成功 / 输入非法） */
     private String hint = "";
@@ -89,12 +96,22 @@ public class GuiAdvancedRepeater extends GuiContainer {
         this.pos = pos;
         this.xSize = W;
         this.ySize = H;
+    }
 
-        TileEntity te = null;
-        if (Minecraft.getMinecraft().world != null) {
-            te = Minecraft.getMinecraft().world.getTileEntity(pos);
+    /**
+     * 取客户端这一格的方块实体（**每次都重新取**，不缓存）。
+     *
+     * <p>【为什么不能像以前那样在构造里存一份】界面可能在方块实体还没建好的那一瞬
+     * 打开（刚放下 / 区块刚加载），那时拿到的是 null；存成 final 之后就永远是 null，
+     * 界面上的"当前延迟"会一直显示默认值，按应用也没有任何本地反馈 ——
+     * 玩家看到的就是"怎么改都不生效"。</p>
+     */
+    private TileAdvancedRepeater tile() {
+        if (Minecraft.getMinecraft().world == null) {
+            return null;
         }
-        this.tile = te instanceof TileAdvancedRepeater ? (TileAdvancedRepeater) te : null;
+        TileEntity te = Minecraft.getMinecraft().world.getTileEntity(this.pos);
+        return te instanceof TileAdvancedRepeater ? (TileAdvancedRepeater) te : null;
     }
 
     @Override
@@ -113,6 +130,15 @@ public class GuiAdvancedRepeater extends GuiContainer {
         this.valueField = new GuiTextField(0, this.fontRenderer, px + 92, py + 79, 100, 18);
         this.valueField.setMaxStringLength(12);
         this.valueField.setText(formatValue(currentTicks()));
+        // ★★ 打开界面就**自动聚焦并全选**：否则玩家直接打字一个字都不会进去
+        // （GuiTextField 默认没有焦点，敲键盘全被 GuiScreen 吃掉），
+        // 于是"无法更改延迟"——其实只是输入框没拿到焦点。
+        this.valueField.setCanLoseFocus(true);
+        this.valueField.setFocused(true);
+        selectAll();
+        this.edited = false;
+        // 向服务端要一次权威值：本地镜像只在区块加载时同步过，可能已经过期
+        ModNetwork.CHANNEL.sendToServer(MessageRepeaterDelay.request(this.pos));
 
         this.buttonList.add(new GuiButton(ID_UNIT_TICK, px + 14, py + 56, 104, 18, ""));
         this.buttonList.add(new GuiButton(ID_UNIT_SECOND, px + 120, py + 56, 104, 18, ""));
@@ -168,7 +194,24 @@ public class GuiAdvancedRepeater extends GuiContainer {
     // ==================== 数据 ====================
 
     private int currentTicks() {
-        return this.tile == null ? RepeaterDelay.DEFAULT_TICKS : this.tile.getDelay();
+        TileAdvancedRepeater tile = tile();
+        return tile == null ? RepeaterDelay.DEFAULT_TICKS : tile.getDelay();
+    }
+
+    /** 输入框全选（打开界面时直接覆盖输入，不用先删掉原来的数字） */
+    private void selectAll() {
+        if (this.valueField == null) {
+            return;
+        }
+        this.valueField.setCursorPosition(0);
+        this.valueField.setSelectionPos(this.valueField.getText().length());
+    }
+
+    /** 把焦点还给输入框（点完 +10 / 换单位之后还能继续打字） */
+    private void focusField() {
+        if (this.valueField != null) {
+            this.valueField.setFocused(true);
+        }
     }
 
     private boolean locked() {
@@ -229,16 +272,22 @@ public class GuiAdvancedRepeater extends GuiContainer {
                             I18n.format(this.unitSeconds
                                     ? "gui.jiezhimod.repeater.unit.second"
                                     : "gui.jiezhimod.repeater.unit.tick")), COLOR_BAD);
+                    focusField();
                     return;
                 }
                 // 客户端先乐观更新：本地镜像跟着改，界面上的"当前延迟"立刻就是生效值
-                if (this.tile != null) {
-                    this.tile.setDelay(ticks);
+                TileAdvancedRepeater tile = tile();
+                if (tile != null) {
+                    tile.setDelay(ticks);
                 }
                 ModNetwork.CHANNEL.sendToServer(new MessageRepeaterDelay(this.pos, ticks));
                 this.valueField.setText(formatValue(ticks));
+                // 交回"跟服务端同步"的状态：服务端钳完范围回推时会纠正显示
+                this.edited = false;
                 setHint(I18n.format("gui.jiezhimod.repeater.ok", ticks,
                         RepeaterDelay.secondsText(ticks)), COLOR_OK);
+                focusField();
+                selectAll();
                 return;
             }
 
@@ -246,13 +295,23 @@ public class GuiAdvancedRepeater extends GuiContainer {
             case ID_UNIT_SECOND: {
                 boolean wantSeconds = button.id == ID_UNIT_SECOND;
                 if (wantSeconds == this.unitSeconds) {
+                    focusField();
+                    selectAll();
                     return;
                 }
-                int ticks = currentTicks();
+                // ★ 换算的是**输入框里现在这个数**，不是已生效值 ——
+                //   以前这里读 currentTicks()，玩家填好 100 再切单位就被打回 2，
+                //   看着就像"改了又自己变回去"。
+                int ticks = parseInput();
+                if (ticks < 0) {
+                    ticks = currentTicks();
+                }
                 this.unitSeconds = wantSeconds;
                 this.valueField.setText(formatValue(ticks));
                 setHint("", COLOR_LABEL);
                 refreshButtons();
+                focusField();
+                selectAll();
                 return;
             }
 
@@ -291,7 +350,11 @@ public class GuiAdvancedRepeater extends GuiContainer {
                 return;
         }
         this.valueField.setText(formatValue(RepeaterDelay.clamp(ticks)));
+        // 步进之后算"改过了"，否则下一 tick 的同步会把刚加上的数字冲掉
+        this.edited = true;
         setHint("", COLOR_LABEL);
+        focusField();
+        selectAll();
     }
 
     // ==================== 绘制 ====================
@@ -350,10 +413,15 @@ public class GuiAdvancedRepeater extends GuiContainer {
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
         if (this.valueField != null && this.valueField.textboxKeyTyped(typedChar, keyCode)) {
+            // 玩家动了输入框：从此不再跟着服务端同步刷新，免得把正在输的内容冲掉
+            this.edited = true;
+            setHint("", COLOR_LABEL);
             return;
         }
-        // 回车 = 应用（比"再去点按钮"顺手）
-        if (keyCode == 28 && this.valueField != null && this.valueField.isFocused()) {
+        // 回车 = 应用。**不要求先聚焦**：原来要求 isFocused()，玩家点过按钮之后
+        // 焦点就丢了，敲回车毫无反应，看起来就像"改不了"。
+        // 28 = 主键盘 Enter，156 = 小键盘 Enter。
+        if (keyCode == 28 || keyCode == 156) {
             GuiButton apply = findButton(ID_APPLY);
             if (apply != null) {
                 actionPerformed(apply);
@@ -365,10 +433,26 @@ public class GuiAdvancedRepeater extends GuiContainer {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
-        super.mouseClicked(mouseX, mouseY, mouseButton);
         if (this.valueField != null) {
             this.valueField.mouseClicked(mouseX, mouseY, mouseButton);
         }
+        super.mouseClicked(mouseX, mouseY, mouseButton);
+        // 点空白处也把焦点留在输入框：GuiTextField 一旦失焦，键盘事件就再也不进去，
+        // 玩家会以为输入框坏了。只有真的点到按钮时才让按钮拿走这次点击。
+        if (this.valueField != null && !overAnyButton(mouseX, mouseY)) {
+            this.valueField.setFocused(true);
+        }
+    }
+
+    private boolean overAnyButton(int mouseX, int mouseY) {
+        for (Object o : this.buttonList) {
+            GuiButton b = (GuiButton) o;
+            if (mouseX >= b.x && mouseY >= b.y
+                    && mouseX < b.x + b.width && mouseY < b.y + b.height) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -390,6 +474,15 @@ public class GuiAdvancedRepeater extends GuiContainer {
             }
             if (!sb.toString().equals(t)) {
                 this.valueField.setText(sb.toString());
+            }
+            // 没被玩家改过时跟着方块实体走：服务端回推权威值后界面能自动纠正
+            if (!this.edited) {
+                String want = formatValue(currentTicks());
+                if (!want.equals(this.valueField.getText())) {
+                    this.valueField.setText(want);
+                    this.valueField.setCursorPosition(want.length());
+                    this.valueField.setSelectionPos(want.length());
+                }
             }
         }
         refreshButtons();

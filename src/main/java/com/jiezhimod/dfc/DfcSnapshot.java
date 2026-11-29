@@ -441,4 +441,105 @@ public final class DfcSnapshot {
             this.lasers.add(lab);
         }
     }
+
+    // ==================== 重绘指纹 ====================
+
+    /**
+     * 屏幕重绘用的内容指纹：把**所有会画到画面上的数据**揉成一个 long。
+     *
+     * <p>客户端每帧都会收到 {@code render(...)} 调用，但绝大多数帧的数据和上一帧
+     * 一模一样（服务端才 4 tick 推一次）。以前只按时间桶重绘，等于"明明没数据变化
+     * 也照画一遍 AWT + 上传 1.7MB 纹理"。现在先比指纹，没变化就直接返回，
+     * 这是省卡顿最有效的一刀。</p>
+     *
+     * <p><b>不包含时间动画</b>：开机自检、弹窗、曲线页的相位由
+     * {@code ScreenCanvas} 自己按相位强制重绘，不靠这里。</p>
+     */
+    public long fingerprint() {
+        long h = 0x9E3779B97F4A7C15L;
+        h = mix(h, this.linked ? 1 : 0);
+        h = mix(h, this.sourceKind);
+        h = mix(h, this.hasCore ? 1 : 0);
+        h = mixD(h, this.temperature);
+        h = mix(h, this.meltingPoint);
+        h = mixD(h, this.failsafe);
+        h = mixD(h, this.stabilization);
+        h = mixD(h, this.tempDelta);
+        h = mixD(h, this.containedEnergy);
+        h = mixD(h, this.maxEnergy);
+        h = mixD(h, this.gainedEnergy);
+        h = mixD(h, this.expellingEnergy);
+        h = mixD(h, this.potentialGain);
+        h = mixD(h, this.incomingSpk);
+        h = mixD(h, this.expellingSpk);
+        h = mix(h, this.ticks);
+        h = mix(h, this.stabilizers);
+        h = mix(h, this.lastStabilizers);
+        h = mix(h, this.boosted ? 1 : 0);
+        h = mix(h, this.finalPhase ? 1 : 0);
+        h = mixD(h, this.collapsing);
+        h = mix(h, this.destroyed ? 1 : 0);
+        h = mixD(h, this.explosionIn);
+        h = mix(h, this.overloadTimer);
+        h = mix(h, this.detonation ? 1 : 0);
+        h = mix(h, this.detonationTimer);
+        h = mix(h, Float.floatToRawIntBits(this.secondsToExplosion));
+        h = mix(h, Float.floatToRawIntBits(this.secondsToDetonation));
+        h = mix(h, this.componentCount);
+        h = mix(h, this.emitterCount);
+        h = mix(h, this.emitterActiveCount);
+        h = mix(h, this.emitterWatts);
+        h = mixD(h, this.emitterSpk);
+        h = mix(h, this.receiverCount);
+        h = mixD(h, this.receiverJoules);
+        h = mix(h, this.injectorCount);
+        h = mixD(h, this.injectorFuel);
+        h = mixS(h, this.fuelTypeA);
+        h = mixD(h, this.fuelRatioA);
+        h = mixS(h, this.fuelTypeB);
+        h = mixD(h, this.fuelRatioB);
+        h = mix(h, this.stabPresent ? 1 : 0);
+        h = mix(h, this.stabActive ? 1 : 0);
+        h = mix(h, this.stabLevel);
+        h = mix(h, this.stabPower);
+        h = mixS(h, this.lensType);
+        h = mix(h, Float.floatToRawIntBits(this.lensHealth));
+
+        for (int i = 0; i < this.labelMetrics.length; i++) {
+            h = mix(h, this.labelMetrics[i]);
+        }
+        for (int i = 0; i < this.watches.size(); i++) {
+            DfcWatch w = this.watches.get(i);
+            h = mix(h, w.x); h = mix(h, w.y); h = mix(h, w.z);
+            h = mix(h, w.dim); h = mix(h, w.kind); h = mix(h, w.index);
+            h = mixS(h, w.device); h = mixS(h, w.name); h = mixS(h, w.value);
+            h = mixD(h, w.ratio); h = mix(h, w.alive ? 1 : 0);
+        }
+        for (int i = 0; i < this.lasers.size(); i++) {
+            LaserInfo lab = this.lasers.get(i);
+            h = mix(h, lab.kind); h = mix(h, lab.warn);
+            h = mix(h, lab.on ? 1 : 0); h = mix(h, lab.alive ? 1 : 0);
+            h = mixS(h, lab.label); h = mixS(h, lab.device);
+            h = mixS(h, lab.warnHead); h = mixS(h, lab.warnText);
+            h = mix(h, lab.etaSeconds); h = mix(h, lab.warnRow);
+            for (int j = 0; j < lab.metrics.size(); j++) {
+                LaserInfo.LaserMetric m = lab.metrics.get(j);
+                h = mixS(h, m.name); h = mixS(h, m.value);
+                h = mixD(h, m.ratio); h = mix(h, m.warn);
+            }
+        }
+        return h;
+    }
+
+    private static long mix(long h, long v) {
+        return (h ^ (v + 0x9E3779B97F4A7C15L + (h << 6) + (h >>> 2)));
+    }
+
+    private static long mixD(long h, double v) {
+        return mix(h, Double.doubleToRawLongBits(v));
+    }
+
+    private static long mixS(long h, String s) {
+        return mix(h, s == null ? 0L : s.hashCode());
+    }
 }

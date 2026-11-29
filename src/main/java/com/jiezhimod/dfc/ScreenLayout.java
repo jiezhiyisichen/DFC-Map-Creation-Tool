@@ -430,7 +430,7 @@ public final class ScreenLayout {
      * 一旦温度起来了，稳定度 0 依然是危急（那是真的没稳定器在压）。
      */
     public static int stabLevel(DfcSnapshot d) {
-        double ratio = DfcFormat.stabilizationRatio(d.stabilization);
+        double ratio = DfcFormat.stabilizationRatio(d.stabilization, d.stabilizers);
         if (d.temperature <= 0.0D && ratio <= 0.0D) {
             return 0;
         }

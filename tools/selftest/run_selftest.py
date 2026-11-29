@@ -570,6 +570,98 @@ def main():
     if "compound.hasKey(TAG_DELAY)" not in rep_tile:
         print("      TileAdvancedRepeater: readFromNBT 缺键时会把延时改成 1 tick")
         return 1
+    # ---- ★★★ 会改自身方块状态的 TE 必须覆写 shouldRefresh ----
+    # 1.12.2 的 TileEntity.shouldRefresh 对**非原版类**默认是 `oldState != newState`，
+    # 也就是"只要方块状态变一位就把整个 TE 销毁重建"。而这几类 TE 每刻都会写状态
+    # （中继器写 powered/locked/input、灯圈写 LEVEL 档位、警示灯写 ON），
+    # 于是配置每翻转一次就回到默认值 —— 实机表现就是"改好的延时用一次就变回 2 tick"。
+    _block_dir = os.path.join(ROOT, "src", "main", "java", "com", "jiezhimod", "block")
+    for _fn in sorted(os.listdir(_block_dir)):
+        if not (_fn.startswith("Tile") and _fn.endswith(".java")):
+            continue
+        _txt = _strip_java_comments(io.open(os.path.join(_block_dir, _fn),
+                                            encoding="utf-8").read())
+        if "setBlockState(this.pos" not in _txt and "setBlockState(pos," not in _txt:
+            continue
+        if "shouldRefresh" not in _txt:
+            print("      %s: 会改自己的方块状态，但没覆写 shouldRefresh" % _fn)
+            print("        1.12.2 对非原版 TE 默认 oldState != newState ⇒ 每次改属性都销毁重建 TE，"
+                  "存在里面的配置全部回默认")
+            return 1
+        if "oldState.getBlock() != newState.getBlock()" not in _txt:
+            print("      %s: shouldRefresh 必须按「方块换了才丢」判（oldState.getBlock() != newState.getBlock()）"
+                  % _fn)
+            return 1
+
+    # ---- 改延时必须自己发 TE 包 + 打开界面要请求权威值（v5.6）----
+    if "broadcastDelay" not in rep_tile:
+        print("      TileAdvancedRepeater: 改延时必须 broadcastDelay() 自己发 SPacketUpdateTileEntity ——"
+              " notifyBlockUpdate 只带方块状态、不带 TE 的 NBT")
+        return 1
+    _msg_rep = _src("com/jiezhimod/network/msg/MessageRepeaterDelay.java")
+    if "REQUEST" not in _msg_rep or "isRequest()" not in _msg_rep:
+        print("      MessageRepeaterDelay: 必须支持「请求同步」（打开界面时校正客户端镜像，"
+              "本地镜像只在区块加载时同步过一次）")
+        return 1
+    _gui_rep = _src("com/jiezhimod/client/gui/GuiAdvancedRepeater.java")
+    if "setFocused(true)" not in _gui_rep:
+        print("      GuiAdvancedRepeater: 打开界面必须自动聚焦输入框 —— 否则直接打字一个字都进不去"
+              "（GuiTextField 默认无焦点），玩家看到的就是「改不了延时」")
+        return 1
+    if "this.tile == null" in _gui_rep:
+        print("      GuiAdvancedRepeater: 不许把方块实体存成 final 构造期缓存 —— "
+              "打开那一刻还没建好就等于永远 null，界面读不到真实延时")
+        return 1
+    if "keyCode == 28 || keyCode == 156" not in _gui_rep:
+        print("      GuiAdvancedRepeater: 回车应用不许再要求输入框有焦点（点过按钮焦点就丢了）")
+        return 1
+
+    # ---- ★★★ 会改自身方块状态的 TE 必须覆写 shouldRefresh ----
+    # 1.12.2 的 TileEntity.shouldRefresh 对**非原版类**默认是 `oldState != newState`，
+    # 也就是"只要方块状态变一位就把整个 TE 销毁重建"。而这几类 TE 每刻都会写状态
+    # （中继器写 powered/locked/input、灯圈写 LEVEL 档位、警示灯写 ON），
+    # 于是配置每翻转一次就回到默认值 —— 实机表现就是"改好的延时用一次就变回 2 tick"。
+    _block_dir = os.path.join(ROOT, "src", "main", "java", "com", "jiezhimod", "block")
+    for _fn in sorted(os.listdir(_block_dir)):
+        if not (_fn.startswith("Tile") and _fn.endswith(".java")):
+            continue
+        _txt = _strip_java_comments(io.open(os.path.join(_block_dir, _fn),
+                                            encoding="utf-8").read())
+        if "setBlockState(this.pos" not in _txt and "setBlockState(pos," not in _txt:
+            continue
+        if "shouldRefresh" not in _txt:
+            print("      %s: 会改自己的方块状态，但没覆写 shouldRefresh" % _fn)
+            print("        1.12.2 对非原版 TE 默认 oldState != newState ⇒ 每次改属性都销毁重建 TE，"
+                  "存在里面的配置全部回默认")
+            return 1
+        if "oldState.getBlock() != newState.getBlock()" not in _txt:
+            print("      %s: shouldRefresh 必须按「方块换了才丢」判（oldState.getBlock() != newState.getBlock()）"
+                  % _fn)
+            return 1
+
+    # ---- 改延时必须自己发 TE 包 + 打开界面要请求权威值（v5.6）----
+    if "broadcastDelay" not in rep_tile:
+        print("      TileAdvancedRepeater: 改延时必须 broadcastDelay() 自己发 SPacketUpdateTileEntity ——"
+              " notifyBlockUpdate 只带方块状态、不带 TE 的 NBT")
+        return 1
+    _msg_rep = _src("com/jiezhimod/network/msg/MessageRepeaterDelay.java")
+    if "REQUEST" not in _msg_rep or "isRequest()" not in _msg_rep:
+        print("      MessageRepeaterDelay: 必须支持「请求同步」（打开界面时校正客户端镜像，"
+              "本地镜像只在区块加载时同步过一次）")
+        return 1
+    _gui_rep = _src("com/jiezhimod/client/gui/GuiAdvancedRepeater.java")
+    if "setFocused(true)" not in _gui_rep:
+        print("      GuiAdvancedRepeater: 打开界面必须自动聚焦输入框 —— 否则直接打字一个字都进不去"
+              "（GuiTextField 默认无焦点），玩家看到的就是「改不了延时」")
+        return 1
+    if "this.tile == null" in _gui_rep:
+        print("      GuiAdvancedRepeater: 不许把方块实体存成 final 构造期缓存 —— "
+              "打开那一刻还没建好就等于永远 null，界面读不到真实延时")
+        return 1
+    if "keyCode == 28 || keyCode == 156" not in _gui_rep:
+        print("      GuiAdvancedRepeater: 回车应用不许再要求输入框有焦点（点过按钮焦点就丢了）")
+        return 1
+
     # ③ 输入火把要有独立的方块状态位
     if "PropertyBool.create(\"input\")" not in repeater:
         print("      BlockAdvancedRepeater: 没有 input 状态位（输入侧火把点不亮）")
@@ -1346,6 +1438,65 @@ def main():
         print("      ClientProxy does not register ScreenFrameHook -> paint budget never resets")
         return 1
     print("      ScreenCanvas: zero-copy pixels + per-frame paint budget + frame hook")
+
+    # ---- 稳定度量纲 + 局部刷新（2026-11-22 用户反馈）--------------------
+    fmt_src = io.open(os.path.join(java_src, "com", "jiezhimod", "dfc",
+                                   "DfcFormat.java"), encoding="utf-8").read()
+    if "STAB_FULL_SCALE = 20.0D" not in fmt_src or "STAB_PER_STABILIZER = 5.0D" not in fmt_src:
+        print("      DfcFormat: 稳定度满标度必须是 20（4 台 ×5，作者 GUI 的 2000%）")
+        return 1
+    if "stabilizationRatio(double stabilization, int stabilizers)" not in fmt_src:
+        print("      DfcFormat: 必须按当前在线台数归一化，否则掉一台 SL 就误报危急")
+        return 1
+    layout_src = io.open(os.path.join(java_src, "com", "jiezhimod", "dfc",
+                                      "ScreenLayout.java"), encoding="utf-8").read()
+    if "stabilizationRatio(d.stabilization, d.stabilizers)" not in layout_src:
+        print("      ScreenLayout.stabLevel: 归一化时必须传入稳定器台数")
+        return 1
+    snap_src = io.open(os.path.join(java_src, "com", "jiezhimod", "dfc",
+                                    "DfcSnapshot.java"), encoding="utf-8").read()
+    if "public long fingerprint()" not in snap_src:
+        print("      DfcSnapshot: 缺少内容指纹，屏幕无法在'数据没变'时跳过重绘")
+        return 1
+    for token, why in (
+            ("lastDataFp", "数据指纹比对被删（无新数据也整屏重画）"),
+            ("dirtyCoreRegions", "核心页分区重画被删（任何读数变化都整屏重画）"),
+            ("lastUploadPixels", "脏矩形基准被删（每次都上传整张 1.7MB 纹理）"),
+            ("forceFullUpload", "整屏上传兜底被删（资源包重载后可能残留旧画面）"),
+    ):
+        if token not in canvas_src:
+            print("      ScreenCanvas lost '%s' -> %s" % (token, why))
+            return 1
+    if "glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, w, h" not in canvas_src:
+        print("      ScreenCanvas.uploadIfDirty: 必须按脏矩形上传，而不是整屏")
+        return 1
+
+    # ---- ★★★ 纹理上传缓冲：int 视图只建一次（5.6.1 实机 BufferOverflowException）----
+    # java.nio 的规则：`byteBuffer.asIntBuffer()` 出来的视图，**容量 = 建视图那一刻
+    # 父缓冲的 remaining()/4**。而上传完为了告诉 GL "只读这一块"，会把父缓冲
+    # limit 收成 w*h*4；如果下一次又 asIntBuffer()，视图容量就只有上一块脏矩形那么大，
+    # 再传一块更大的区域 → put() 抛 BufferOverflowException → 渲染线程直接崩。
+    # 实机表现：进世界后自检 ready 就卡住/崩溃（crash 报告里是
+    # java.nio.DirectIntBufferU.put ← ScreenCanvas.uploadIfDirty）。
+    if "uploadIntBuf" not in canvas_src:
+        print("      ScreenCanvas: 必须缓存 int 视图（uploadIntBuf），"
+              "不许每次上传都 uploadBuf.asIntBuffer()")
+        return 1
+    if "this.uploadBuf.position(0).limit(" in canvas_src:
+        print("      ScreenCanvas.uploadIfDirty: 不许用 position(0).limit(w*h*4) —— "
+              "父缓冲 limit 被收小后，下次 asIntBuffer() 的容量会跟着变小，"
+              "再传大一点的脏矩形就 BufferOverflowException")
+        return 1
+    _up_at = canvas_src.find("public void uploadIfDirty(")
+    _up_end = canvas_src.find("    /**", _up_at + 10)
+    _up_body = canvas_src[_up_at:_up_end if _up_end > _up_at else len(canvas_src)]
+    if "ib.clear()" not in _up_body:
+        print("      ScreenCanvas.uploadIfDirty: 复用 int 视图前必须 clear()"
+              "（否则第二次上传从上次的 position 继续写）")
+        return 1
+    print("      upload buffer: cached IntBuffer view (no per-upload asIntBuffer)")
+
+    print("      stability scale=20 + per-unit normalization + dirty-region repaint/upload")
 
     # ---- 中栏表盘"一块盘只归一个量"哨兵 -------------------------------------
     # 需求原话："把潜在增益和崩溃程度分开，不要放一起"。

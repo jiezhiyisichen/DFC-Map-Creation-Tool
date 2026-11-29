@@ -337,6 +337,20 @@ public class TileLightRing extends TileEntity implements ITickable {
 
     // ==================== NBT / 同步 ====================
 
+    /**
+     * ★★★ 只有方块被换成别的方块时才丢弃这个方块实体。
+     *
+     * <p>1.12.2 的 {@code TileEntity.shouldRefresh} 对**非原版类**默认是
+     * {@code oldState != newState} —— 这里每改一次自己的方块状态
+     * （亮度档位 LEVEL 每变一档就写一次），默认实现就会把整个方块实体**销毁重建**，
+     * 存在里面的配置全部回到默认值。方块还是同一个方块，只是属性位变了，
+     * 不该换方块实体。</p>
+     */
+    @Override
+    public boolean shouldRefresh(World world, BlockPos pos, IBlockState oldState, IBlockState newState) {
+        return oldState.getBlock() != newState.getBlock();
+    }
+
     @Override
     public void readFromNBT(NBTTagCompound c) {
         super.readFromNBT(c);

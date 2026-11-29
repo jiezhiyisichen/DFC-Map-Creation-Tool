@@ -10,7 +10,7 @@ Seal 注入脚本（两步冻结，打破循环依赖）：
 
 用法（在项目根或任意目录都可）：
     python tools/seal_inject.py [输入jar] [输出jar]
-默认：输入 tools/obf.jar，输出 build/libs/jiezhi-1.12.2-dfcmaptools-5.6.jar
+默认：输入 tools/obf.jar，输出 build/libs/jiezhi-1.12.2-dfcmaptools-5.6.2.jar
 
 本脚本**不写死任何机器专属路径**：
   · 项目根目录由本文件位置推导
@@ -165,13 +165,35 @@ def default_input():
     return os.path.join(TOOLS, "obf.jar")
 
 
+def project_version():
+    """从 build.gradle 读版本号。
+
+    ★ 版本号只许有一份真源（build.gradle）。以前这里是"build/libs 里排序第一个 jar"，
+      于是永远挑到最老的那个（3.5.jar / 4.4.jar），每封印一次就多出一个旧名字的包，
+      部署时又容易拿错 —— 这个坑踩过不止一次。
+    """
+    try:
+        with open(os.path.join(ROOT, "build.gradle"), encoding="utf-8") as fh:
+            for line in fh:
+                m = re.match(r"\s*version\s*=\s*['\"]([^'\"]+)['\"]", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
 def default_output():
-    """build/libs 下的主产物（排除 -sources / -javadoc）"""
+    """build/libs 下的主产物：按 build.gradle 的版本号拼（不要再"排序取第一个"）"""
+    ver = project_version()
+    if ver:
+        return os.path.join(ROOT, "build", "libs",
+                            "jiezhi-1.12.2-dfcmaptools-%s.jar" % ver)
     cands = [p for p in sorted(glob.glob(os.path.join(ROOT, "build", "libs", "*.jar")))
              if "sources" not in os.path.basename(p) and "javadoc" not in os.path.basename(p)]
     if cands:
-        return cands[0]
-    return os.path.join(ROOT, "build", "libs", "jiezhi-1.12.2-dfcmaptools-3.9.1.jar")
+        return cands[-1]
+    return os.path.join(ROOT, "build", "libs", "jiezhi-1.12.2-dfcmaptools.jar")
 
 
 # --------------------------------------------------------------------------- #

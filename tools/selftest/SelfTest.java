@@ -1694,17 +1694,26 @@ public class SelfTest {
         check("百分比上界夹到 100（不再出现 999%）", DfcFormat.percent(12.0D).equals("100.00%"));
         check("百分比满值", DfcFormat.percent(1.0D).equals("100.00%"));
 
-        // 稳定度：作者的 GUI 进度条以 stab=10 为满格（clampedLerp(0,70,sqrt(stab/10))）
-        check("稳定度满标度是 10", DfcFormat.STAB_FULL_SCALE == 10.0D);
+        // 稳定度：显示走作者口径（原始值 ×100，不封顶），等级走"按台数归一"
+        check("稳定度满标度是 20（4 台 × 5，作者 GUI 的 2000%）",
+                DfcFormat.STAB_FULL_SCALE == 20.0D
+                        && DfcFormat.STAB_PER_STABILIZER == 5.0D);
         check("稳定度：0 显示 0.00%", DfcFormat.stabilization(0.0D).equals("0.00%"));
-        check("稳定度：5 显示 50.00%", DfcFormat.stabilization(5.0D).equals("50.00%"));
-        check("稳定度：10 显示 100.00%", DfcFormat.stabilization(10.0D).equals("100.00%"));
-        check("稳定度：超过满标度夹到 100.00%", DfcFormat.stabilization(24.0D).equals("100.00%"));
+        check("稳定度：5 显示 500.00%（作者口径）", DfcFormat.stabilization(5.0D).equals("500.00%"));
+        check("稳定度：10 显示 1000.00%", DfcFormat.stabilization(10.0D).equals("1000.00%"));
+        check("稳定度：20 显示 2000.00%（与作者蓝条一致）",
+                DfcFormat.stabilization(20.0D).equals("2000.00%"));
         check("稳定度：负值夹到 0.00%", DfcFormat.stabilization(-3.0D).equals("0.00%"));
-        check("稳定度归一：10 -> 1.0", Math.abs(DfcFormat.stabilizationRatio(10.0D) - 1.0D) < 1e-9);
-        // 回归：两台 omega 透镜的稳定器 = 5.0+5.0 = 10，旧代码会显示 999%
-        check("回归：两台 omega 透镜(10) 不再显示 999%",
-                !DfcFormat.stabilization(10.0D).equals("999%"));
+        check("稳定度归一：4 台满配 20 -> 1.0",
+                Math.abs(DfcFormat.stabilizationRatio(20.0D, 4) - 1.0D) < 1e-9);
+        check("稳定度归一：掉一台后 15/15 -> 1.0（不再误判危急）",
+                Math.abs(DfcFormat.stabilizationRatio(15.0D, 3) - 1.0D) < 1e-9);
+        check("稳定度归一：台数未知按 4 台，15 -> 0.75",
+                Math.abs(DfcFormat.stabilizationRatio(15.0D, 0) - 0.75D) < 1e-9);
+        check("稳定度满标度随台数变化 4->20 / 3->15 / 2->10",
+                DfcFormat.stabilizationFullScale(4) == 20.0D
+                        && DfcFormat.stabilizationFullScale(3) == 15.0D
+                        && DfcFormat.stabilizationFullScale(2) == 10.0D);
 
         check("热工：低于熔点 85% 算正常", DfcFormat.heatLevel(849.0D, 1000) == 0);
         check("热工：85% 起警告", DfcFormat.heatLevel(850.0D, 1000) == 1);
@@ -1714,8 +1723,8 @@ public class SelfTest {
                 && DfcFormat.heatLabel(1).equals("警告")
                 && DfcFormat.heatLabel(0).equals("正常"));
 
-        check("稳定度等级：低于 90% 危急", DfcFormat.stabLevel(0.89D) == 2);
-        check("稳定度等级：低于 99% 警告", DfcFormat.stabLevel(0.95D) == 1);
+        check("稳定度等级：低于 50% 危急", DfcFormat.stabLevel(0.49D) == 2);
+        check("稳定度等级：75% 只是警告（不再动不动危急）", DfcFormat.stabLevel(0.75D) == 1);
         check("稳定度等级：满值正常", DfcFormat.stabLevel(1.0D) == 0);
 
         // 堆芯崩溃程度（中栏大圆盘显示的就是它）
@@ -1923,7 +1932,15 @@ public class SelfTest {
         hot.stabilization = 0.0D;
         check("热堆 + 0 稳定度 -> 仍然是危急（真的没稳定器在压）", ScreenLayout.stabLevel(hot) == 2);
         hot.stabilization = 10.0D;
+        hot.stabilizers = 2;             // 2 台 omega 满配 = 10
         check("热堆 + 满稳定度 -> 正常", ScreenLayout.stabLevel(hot) == 0);
+        hot.stabilization = 15.0D;
+        hot.stabilizers = 3;             // 原来 4 台，打掉 1 台后 3 台满配 = 15
+        check("打掉一台 SL 后仍是满配 -> 正常（不是 75% 危急）",
+                ScreenLayout.stabLevel(hot) == 0);
+        hot.stabilization = 8.0D;        // 3 台只剩一半多一点
+        check("3 台只剩 8/15 -> 警告而不是危急",
+                ScreenLayout.stabLevel(hot) == 1);
 
         // ---- 崩溃告警的触发条件 ----
         // 【必须在线】冷堆的 collapsing 必然是 0，但万一哪天默认值写错，
@@ -3882,9 +3899,9 @@ public class SelfTest {
         d.linked = true;
         d.temperature = 1000.0D;
         d.meltingPoint = 4000;
-        // 稳态：3 台稳定器、稳定度满标度 —— 不然"稳定度不足"会把下面每一条都盖成橙色
+        // 稳态：3 台稳定器、稳定度满标度 15 —— 不然"稳定度不足"会把下面每一条都盖成橙色
         d.stabilizers = 3;
-        d.stabilization = 10.0D;
+        d.stabilization = 15.0D;
 
         // 未连数据源：一律不报警（否则刚放下的灯就红着）
         com.jiezhimod.dfc.DfcSnapshot cold = new com.jiezhimod.dfc.DfcSnapshot();

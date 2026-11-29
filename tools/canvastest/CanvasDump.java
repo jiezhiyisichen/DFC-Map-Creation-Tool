@@ -30,6 +30,7 @@ public class CanvasDump {
         dump("boot",    600L,    true,  snap, ev, ScreenCanvas.PAGE_CORE);
         dump("console", 2000L,   true,  snap, ev, ScreenCanvas.PAGE_CORE);
         dump("main",    999999L, true,  snap, ev, ScreenCanvas.PAGE_CORE);
+        checkPartialRepaint(snap, ev);
         dumpKeypad();
         dumpBanner();
 
@@ -87,13 +88,14 @@ public class CanvasDump {
         critical.explosionIn = 34.0D;
         dump("main_critical", 999999L, true, critical, ev, ScreenCanvas.PAGE_CORE);
 
-        // 稳定度对比：盘顶那行读的就是它。掉到 42% 应转红（危急），98% 保持绿。
+        // 稳定度对比：盘顶那行读的就是它。满标度 20（作者 GUI 2000%），
+        // 掉到 42% 应转红（危急），98% 保持绿。
         // 两张图连起来能看出这一行确实在跟着数据走，不是画死的。
         DfcSnapshot sLow = DfcSnapshot.copied(snap);
-        sLow.stabilization = 4.2D;
+        sLow.stabilization = 8.4D;
         dump("main_stab_low", 999999L, true, sLow, ev, ScreenCanvas.PAGE_CORE);
         DfcSnapshot sHigh = DfcSnapshot.copied(snap);
-        sHigh.stabilization = 9.8D;
+        sHigh.stabilization = 19.6D;
         dump("main_stab_full", 999999L, true, sHigh, ev, ScreenCanvas.PAGE_CORE);
 
         // 闪烁相位对比：同一告警快照、两个相差半个周期的时刻，!! 必须一亮一灭
@@ -225,6 +227,48 @@ public class CanvasDump {
         w.ratio = ratio;
         w.alive = alive;
         return w;
+    }
+
+
+    /**
+     * 验证"只重画变化分区"和"整屏重画"的像素完全一致。
+     * 局部刷新一旦漏清某一块，画面上就会留下上一帧的残影 —— 这种 bug 只有逐像素比对抓得住。
+     */
+    private static void checkPartialRepaint(DfcSnapshot snap, List<String> ev) throws Exception {
+        DfcSnapshot b = DfcSnapshot.copied(snap);
+        b.stabilization = 12.5D;   // 稳定度分区
+        b.temperature = 915.0D;    // 温度分区
+
+        ScreenCanvas incremental = new ScreenCanvas();
+        ScreenCanvas.beginFrame();
+        incremental.render(999999L, true, snap, ev, ScreenCanvas.PAGE_CORE);
+        ScreenCanvas.beginFrame();
+        incremental.render(999999L, true, b, ev, ScreenCanvas.PAGE_CORE);   // 走局部重画
+
+        ScreenCanvas reference = new ScreenCanvas();
+        ScreenCanvas.beginFrame();
+        reference.render(999999L, true, b, ev, ScreenCanvas.PAGE_CORE);     // 整屏重画
+
+        Field fp = ScreenCanvas.class.getDeclaredField("pixels");
+        fp.setAccessible(true);
+        int[] a = (int[]) fp.get(incremental);
+        int[] r = (int[]) fp.get(reference);
+        int diff = 0;
+        for (int i = 0; i < a.length; i++) {
+            if (a[i] != r[i]) {
+                diff++;
+            }
+        }
+        System.out.println("PARTIAL REPAINT: diff=" + diff + " / " + a.length);
+        if (diff != 0) {
+            Field fi = ScreenCanvas.class.getDeclaredField("image");
+            fi.setAccessible(true);
+            ImageIO.write((BufferedImage) fi.get(incremental), "png",
+                    new File(System.getProperty("dumpDir", "."), "partial_incremental.png"));
+            ImageIO.write((BufferedImage) fi.get(reference), "png",
+                    new File(System.getProperty("dumpDir", "."), "partial_reference.png"));
+            throw new AssertionError("局部重画与整屏重画不一致：残影 " + diff + " 像素");
+        }
     }
 
     private static void dump(String tag, long ms, boolean powered,
@@ -488,7 +532,7 @@ public class CanvasDump {
         d.sourceKind = DfcSnapshot.SOURCE_CORE;
         d.hasCore = true;
         d.meltingPoint = 6000;
-        d.stabilization = 10.0D;
+        d.stabilization = 20.0D;
 
         // 温度从 120 缓慢爬到 ~950，叠一点正弦抖动；发电量同步爬升。
         // 发电量的口径是"所有接收器上一 tick 收到的能量之和"（J/t），
@@ -540,9 +584,9 @@ public class CanvasDump {
         d.temperature = 812.5D;
         d.meltingPoint = 6000;
         // 这两个量纲都是实测口径：
-        //  stabilization 是各稳定器累加值，满标度 10（作者的进度条以 10 为满格）
+        //  stabilization 是各稳定器累加值，满标度 20（作者 GUI 显示 2000%），显示值 = 原始×100
         //  collapsing 是 0~1 的熔毁进度
-        d.stabilization = 10.0D;
+        d.stabilization = 20.0D;
         // 正常工况：不崩溃（collapsing = 0）—— 告警态由 main_collapse_start / main_alert 单独构造，
         // 否则"正常主界面"这张基线图会自带红色主题，等于没验证过正常长什么样。
         d.collapsing = 0.0D;

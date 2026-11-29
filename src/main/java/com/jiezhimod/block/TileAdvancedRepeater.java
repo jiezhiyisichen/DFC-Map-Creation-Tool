@@ -65,11 +65,43 @@ public class TileAdvancedRepeater extends TileEntity implements ITickable {
         this.recompute(false);
         if (this.world != null && !this.world.isRemote) {
             IBlockState state = this.world.getBlockState(this.pos);
-            // flag 3：既让客户端收到方块状态，也把方块实体（延迟）同步过去
             this.world.notifyBlockUpdate(this.pos, state, state, 3);
+            // ★★ 只调 notifyBlockUpdate **不够**：它发的是 SPacketBlockChange，
+            //   只带方块状态，**不带方块实体的 NBT**；而 SPacketUpdateTileEntity
+            //   只在区块加载时随 SPacketChunkData 发一次。所以运行期改的延迟
+            //   根本到不了别的客户端，重开界面时读到的还是旧值（"改了记不住"）。
+            //   必须自己发一次 TE 包（docs/踩坑记录 #19）。
+            this.broadcastDelay();
             dbg("setDelay " + before + " -> " + this.delay + " @ " + this.pos);
         }
         return this.delay;
+    }
+
+    /**
+     * 把当前延迟发给附近玩家（自建 {@code SPacketUpdateTileEntity}）。
+     *
+     * <p>不用 {@code notifyBlockUpdate}：它只同步**方块状态**，延迟存在方块实体里，
+     * 走那条路等于什么都没发。见 {@link #setDelay(int)} 里的说明。</p>
+     */
+    public void broadcastDelay() {
+        if (this.world == null || this.world.isRemote) {
+            return;
+        }
+        SPacketUpdateTileEntity pkt = this.getUpdatePacket();
+        if (pkt == null) {
+            return;
+        }
+        double range = 96.0D * 96.0D;
+        for (Object o : this.world.playerEntities) {
+            if (o instanceof net.minecraft.entity.player.EntityPlayerMP) {
+                net.minecraft.entity.player.EntityPlayerMP p =
+                        (net.minecraft.entity.player.EntityPlayerMP) o;
+                if (p.getDistanceSq(this.pos.getX() + 0.5D, this.pos.getY() + 0.5D,
+                        this.pos.getZ() + 0.5D) <= range) {
+                    p.connection.sendPacket(pkt);
+                }
+            }
+        }
     }
 
     // ==================== 计时 ====================
@@ -156,6 +188,24 @@ public class TileAdvancedRepeater extends TileEntity implements ITickable {
     }
 
     // ==================== NBT / 同步 ====================
+
+    /**
+     * 只有**方块本身被换掉**时才允许丢弃这个方块实体。
+     *
+     * <p>★★★ 这是"改好的延迟用一次就变回默认"的真正根因：</p>
+     * <p>1.12.2 的 {@code TileEntity.shouldRefresh} 默认实现是
+     * {@code isVanilla ? (oldBlock != newBlock) : (oldState != newState)} ——
+     * 也就是**非原版（= 我们）的方块实体，只要方块状态有一点变化就会被销毁重建**。</p>
+     * <p>而 {@link #recompute(boolean)} 每次亮灭 / 锁定 / 输入火把翻转都会
+     * {@code setBlockState(...)} 写一次状态。于是每走一个红石沿，
+     * 方块实体就被扔掉换一个新的：{@link #delay} 回到默认 2 tick，
+     * 计时器也清零。日志里"setDelay 2 -&gt; 140，几秒后又 2 -&gt; 22"就是这个。</p>
+     * <p>方块还是那个方块（只是 powered / locked / input 位变了），方块实体当然不该换。</p>
+     */
+    @Override
+    public boolean shouldRefresh(World world, BlockPos pos, IBlockState oldState, IBlockState newState) {
+        return oldState.getBlock() != newState.getBlock();
+    }
 
     @Override
     public void readFromNBT(NBTTagCompound compound) {

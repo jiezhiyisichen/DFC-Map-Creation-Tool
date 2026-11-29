@@ -31,6 +31,7 @@ import java.awt.image.DataBuffer;
 import java.awt.image.DataBufferInt;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -192,9 +193,46 @@ public final class ScreenCanvas {
     private int texId;
     /** 自管上传缓冲：直传用，不进 MC 的全局共享 DATA_BUFFER（那玩意会被别的 mod 弄脏） */
     private ByteBuffer uploadBuf;
+    /**
+     * {@link #uploadBuf} 的 int 视图，**只建一次**。
+     *
+     * <p>★★★ 不能每次上传都 {@code uploadBuf.asIntBuffer()}：视图的容量是按
+     * <b>建视图那一刻父缓冲的 remaining()</b> 算的（{@code capacity = remaining()/4}）。
+     * 而上传完为了告诉 GL"只读这么多个字节"，会把父缓冲 {@code limit(w*h*4)} 收小；
+     * 于是下一次建出来的视图容量只有上一次那块脏矩形那么大 —— 再传一块更大的区域，
+     * {@code put()} 直接抛 {@code BufferOverflowException}，整个渲染线程崩掉
+     * （5.6.1 实机：进世界后自检 ready 就 Operator crash）。</p>
+     */
+    private IntBuffer uploadIntBuf;
     /** 注册到 TextureManager 用的唯一键，由方块实体按坐标设置 */
     private ResourceLocation location = new ResourceLocation("jiezhimod", "dfc_screen_default");
     private boolean pixelDirty = true;
+
+    // ==================== 局部刷新（v5.6） ====================
+    /** 上次真正上传时的像素副本，用来算出"到底哪几行/哪几列变了" */
+    private final int[] lastUploadPixels = new int[TEX_W * TEX_H];
+    private boolean uploadEver;
+    /** 资源包重载 / 页面切换 / 全屏重画后置 true，下一次上传整张纹理 */
+    private boolean forceFullUpload = true;
+
+    /** 上次重绘时的数据指纹：内容没变就整帧跳过 AWT 重绘 + 纹理上传 */
+    private long lastDataFp = Long.MIN_VALUE;
+    private long lastEventFp = Long.MIN_VALUE;
+    private int lastPageFp = -1;
+    private boolean lastOffline;
+    private boolean lastAlert;
+    /** 核心页七个分区各自的内容指纹，用来只重画真正变了的那一块 */
+    private final long[] regionFp = {
+            Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE,
+            Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE
+    };
+    private static final int R_HEADER = 1 << 0;
+    private static final int R_TEMP = 1 << 1;
+    private static final int R_STAB = 1 << 2;
+    private static final int R_ENERGY = 1 << 3;
+    private static final int R_DIAL = 1 << 4;
+    private static final int R_RUNTIME = 1 << 5;
+    private static final int R_EVENTS = 1 << 6;
     /** 上一次真正重绘时的时间桶，用来避免每帧都重画 */
     private long lastBucket = Long.MIN_VALUE;
     /** 强制重传保险：资源包重载会清掉 GL 纹理内容，隔一阵补一次 */
@@ -329,8 +367,41 @@ public final class ScreenCanvas {
             graphLastSampleMs = Long.MIN_VALUE;
         }
 
+        // ===== 内容指纹：数据没变就一帧都不用画 =====
+        // 服务端 4 tick 才推一次数据，而 TESR 每帧都调 render()。以前只按时间桶
+        // 节流，等于"没新数据也照画一遍 AWT + 上传 1.7MB"，这是多屏卡顿的大头。
+        long fp = data == null ? 0L : data.fingerprint();
+        long efp = eventsFingerprint(events);
+        boolean animation = !powered || faultElapsedMs >= 0L
+                || wantOverlay != OverlayBanner.KIND_NONE
+                || this.overlayKind != OverlayBanner.KIND_NONE
+                || (powered && ScreenLayout.phaseAt(sinceOnMs) != ScreenLayout.PHASE_MAIN)
+                || page == PAGE_GRAPH;
+        if (!animation && this.alert) {
+            animation = true;   // 告警闪烁按当前帧相位走，必须跟着刷
+        }
+        if (!animation && !pixelDirty && fp == lastDataFp && efp == lastEventFp
+                && page == lastPageFp) {
+            return;
+        }
+
+        boolean offlineNow = powered && data != null && ScreenLayout.offline(data);
+        boolean alertNow = powered && data != null && ScreenLayout.alertActive(data);
+        boolean full = true;
+        int mask = 0;
+        if (!animation && powered && data != null && faultElapsedMs < 0L
+                && ScreenLayout.phaseAt(sinceOnMs) == ScreenLayout.PHASE_MAIN
+                && page == PAGE_CORE && lastPageFp == PAGE_CORE
+                && lastDataFp != Long.MIN_VALUE
+                && offlineNow == lastOffline && alertNow == lastAlert) {
+            mask = dirtyCoreRegions(data, events);
+            if (mask != 0) {
+                full = false;   // 只有核心页能安全地分区重画，其它页一律整屏
+            }
+        }
+
         long bucket = phase / step;
-        if (bucket == lastBucket && !pixelDirty) {
+        if (full && animation && bucket == lastBucket && !pixelDirty) {
             return;
         }
         // 【逐帧预算】重绘是纯 CPU 的 AWT 活，而且发生在**渲染线程**上 ——
@@ -344,8 +415,24 @@ public final class ScreenCanvas {
         }
         this.lastPaintMs = nowWall;
         lastBucket = bucket;
+        lastDataFp = fp;
+        lastEventFp = efp;
+        lastPageFp = page;
+        lastOffline = offlineNow;
+        lastAlert = alertNow;
+        if (full) {
+            for (int i = 0; i < this.regionFp.length; i++) {
+                this.regionFp[i] = calcRegionFp(i, data, events);
+            }
+        }
 
         // 主题色每帧复位：只有主界面（且在崩溃）才会把它改成告警红
+        if (!full) {
+            // 只重画变了的分区：清掉那几块 → 调对应的绘制函数 → 扫描线也只补那几块
+            repaintCoreRegions(data, events, mask);
+            return;
+        }
+
         this.alert = false;
         this.themeLine = LINE;
 
@@ -395,6 +482,156 @@ public final class ScreenCanvas {
         // 画完就把像素备好；GL 上传留给渲染线程
         snapshotPixels();
         pixelDirty = true;
+        forceFullUpload = true;   // 整屏重画：整张上传，避免旧内容残留在显存里
+    }
+
+
+    // ==================== 局部刷新：指纹与分区 ====================
+
+    private static long eventsFingerprint(List<String> events) {
+        long h = 0x9E3779B9L;
+        if (events == null) {
+            return h;
+        }
+        for (int i = 0; i < events.size(); i++) {
+            String line = events.get(i);
+            h = h * 31L + (line == null ? 0L : line.hashCode());
+        }
+        return h * 31L + events.size();
+    }
+
+    /** 核心页七个分区的逻辑矩形：{x, y, w, h}（逻辑像素，画时乘 SS） */
+    private static final int[][] CORE_RECTS = {
+            {0, 0, LW, 23},                        // 顶栏
+            {COL_L_X, ROW_TOP, COL_L_W, 60},       // 温度 23..83
+            {COL_L_X, 83, COL_L_W, 50},            // 稳定度 83..133
+            {COL_L_X, 133, COL_L_W, 56},           // 能量 133..189
+            {COL_M_X, ROW_TOP, COL_M_W, 86},       // 圆盘 23..109
+            {COL_M_X, 109, COL_M_W, 80},           // 运行时长 109..189
+            {COL_R_X, ROW_TOP, COL_R_W, 166}       // 事件日志 23..189
+    };
+
+    private static long fpLong(long h, long v) {
+        return h * 31L + v;
+    }
+
+    private static long fpD(long h, double v) {
+        return fpLong(h, Double.doubleToRawLongBits(v));
+    }
+
+    /** 每个分区单独算指纹：只重画真正变了的那一块 */
+    private static long calcRegionFp(int idx, DfcSnapshot d, List<String> events) {
+        long h = 0x632BE5ABL;
+        if (idx == 6) {
+            return eventsFingerprint(events);
+        }
+        if (d == null) {
+            return h;
+        }
+        switch (idx) {
+            case 0: // 顶栏：数据源 / 堆芯在不在
+                h = fpLong(h, d.linked ? 1L : 0L);
+                h = fpLong(h, d.hasCore ? 1L : 0L);
+                break;
+            case 1: // 温度
+                h = fpD(h, d.temperature);
+                h = fpD(h, d.tempDelta);
+                h = fpLong(h, d.meltingPoint);
+                h = fpLong(h, d.linked ? 1L : 0L);
+                break;
+            case 2: // 稳定度（★ 台数变了也要重画，否则掉一台后条不动）
+                h = fpD(h, d.stabilization);
+                h = fpLong(h, d.stabilizers);
+                h = fpLong(h, d.lastStabilizers);
+                h = fpLong(h, d.linked ? 1L : 0L);
+                break;
+            case 3: // 能量
+                h = fpD(h, d.containedEnergy);
+                h = fpD(h, d.maxEnergy);
+                h = fpD(h, d.gainedEnergy);
+                h = fpD(h, d.expellingEnergy);
+                h = fpD(h, d.incomingSpk);
+                h = fpD(h, d.expellingSpk);
+                h = fpD(h, d.potentialGain);
+                h = fpLong(h, d.boosted ? 1L : 0L);
+                h = fpLong(h, d.linked ? 1L : 0L);
+                break;
+            case 4: // 圆盘 / 坍缩
+                h = fpD(h, d.collapsing);
+                h = fpD(h, d.explosionIn);
+                h = fpLong(h, d.finalPhase ? 1L : 0L);
+                h = fpLong(h, d.destroyed ? 1L : 0L);
+                h = fpLong(h, Float.floatToRawIntBits(d.secondsToExplosion));
+                h = fpD(h, d.stabilization);
+                h = fpLong(h, d.linked ? 1L : 0L);
+                break;
+            case 5: // 运行时长 / 部件摘要
+                h = fpLong(h, d.ticks);
+                h = fpLong(h, d.componentCount);
+                h = fpLong(h, d.hasCore ? 1L : 0L);
+                h = fpLong(h, d.stabPresent ? 1L : 0L);
+                h = fpLong(h, d.stabActive ? 1L : 0L);
+                h = fpLong(h, d.stabLevel);
+                h = fpLong(h, d.stabPower);
+                h = fpLong(h, d.lensType == null ? 0 : d.lensType.hashCode());
+                h = fpLong(h, Float.floatToRawIntBits(d.lensHealth));
+                break;
+            default:
+                break;
+        }
+        return h;
+    }
+
+    private int dirtyCoreRegions(DfcSnapshot d, List<String> events) {
+        int mask = 0;
+        for (int i = 0; i < this.regionFp.length; i++) {
+            long cur = calcRegionFp(i, d, events);
+            if (cur != this.regionFp[i]) {
+                this.regionFp[i] = cur;
+                mask |= 1 << i;
+            }
+        }
+        return mask;
+    }
+
+    /**
+     * 只重画变了的分区。扫描线也只补在脏区里 —— 它是半透明叠加，
+     * 全屏重复画会让没变的区域越叠越暗。
+     */
+    private void repaintCoreRegions(DfcSnapshot d, List<String> events, int mask) {
+        this.alert = ScreenLayout.alertActive(d);
+        this.themeLine = this.alert ? ALERT_LINE : LINE;
+        this.themeTitle = this.alert ? ALERT_TXT : TXT_DIM;
+        g.setClip(0, 0, TEX_W, TEX_H);
+
+        for (int i = 0; i < CORE_RECTS.length; i++) {
+            if ((mask & (1 << i)) == 0) {
+                continue;
+            }
+            int[] r = CORE_RECTS[i];
+            int x = r[0] * SS, y = r[1] * SS, w = r[2] * SS, h = r[3] * SS;
+            g.setClip(x, y, w, h);
+            g.setColor(new Color(BG, true));
+            g.fillRect(x, y, w, h);
+            switch (i) {
+                case 0: drawHeader(d, null); break;
+                case 1: drawTempBlock(r[0], r[1], r[2], d); break;
+                case 2: drawStabBlock(r[0], r[1], r[2], d); break;
+                case 3: drawEnergyBlock(r[0], r[1], r[2], d); break;
+                case 4: drawDial(r[0], r[1], r[2], d); break;
+                case 5: drawRuntimeBlock(r[0], r[1], r[2], d); break;
+                case 6: drawEventLog(r[0], r[1], r[2], events); break;
+                default: break;
+            }
+            // 扫描线必须在**这一块自己的裁剪区**里补：它是半透明叠加，
+            // 用"所有脏区的并集"会把没清过的缝隙再叠一层，颜色暗 1 级。
+            g.setClip(x, y, w, h);
+            drawScanlines();
+        }
+        g.setClip(0, 0, TEX_W, TEX_H);
+        snapshotPixels();
+        pixelDirty = true;
+        forceFullUpload = false;
     }
 
     /**
@@ -503,17 +740,83 @@ public final class ScreenCanvas {
         }
         ensureTexture();
         if (this.uploadBuf != null) {
-            // 把自己持有的像素按 GL_BGRA/UNSIGNED_BYTE 写进私有 direct buffer。
-            // Windows 是小端序：int 0xAARRGGBB 落字节正好是 B,G,R,A —— 与 GL_BGRA 匹配。
+            int x = 0, y = 0, w = TEX_W, h = TEX_H;
+
+            // ★ 只上传脏矩形：局部重画时通常只有几十行像素变了，
+            //   从 1.7MB 降到几十 KB。首次 / 资源包重载 / 整屏重画才走全宽全高。
+            if (this.uploadEver && !this.forceFullUpload && !forced) {
+                int x0 = TEX_W, y0 = TEX_H, x1 = -1, y1 = -1;
+                for (int row = 0; row < TEX_H; row++) {
+                    int base = row * TEX_W;
+                    boolean rowChanged = false;
+                    for (int col = 0; col < TEX_W; col++) {
+                        if (pixels[base + col] != lastUploadPixels[base + col]) {
+                            rowChanged = true;
+                            if (col < x0) {
+                                x0 = col;
+                            }
+                            if (col > x1) {
+                                x1 = col;
+                            }
+                        }
+                    }
+                    if (rowChanged) {
+                        if (row < y0) {
+                            y0 = row;
+                        }
+                        y1 = row;
+                    }
+                }
+                if (x1 < 0) {
+                    // 理论上不会发生（pixelDirty=true 意味着至少改了一像素）
+                    pixelDirty = false;
+                    lastUploadMs = nowMs;
+                    return;
+                }
+                x = x0;
+                y = y0;
+                w = x1 - x0 + 1;
+                h = y1 - y0 + 1;
+            }
+
+            // 兜底：万一 rectify 出个比整屏还大的区域（像素数组与 lastUploadPixels 长度不一致
+            // 之类），退回整屏上传，绝不让 put() 越界崩渲染线程。
+            if (w <= 0 || h <= 0 || w > TEX_W || h > TEX_H || w * h > TEX_W * TEX_H) {
+                x = 0;
+                y = 0;
+                w = TEX_W;
+                h = TEX_H;
+            }
+
+            // ★ 用**缓存的** int 视图：容量固定 TEX_W*TEX_H，clear() 之后
+            //   position=0 / limit=capacity，put 多少行都不会越界。
+            IntBuffer ib = this.uploadIntBuf;
+            if (ib == null) {
+                // 极端情况（纹理在其他路径被建过）：就地补一个，仍然只建一次
+                this.uploadBuf.clear();
+                ib = this.uploadBuf.asIntBuffer();
+                this.uploadIntBuf = ib;
+            }
+            ib.clear();
+            for (int row = 0; row < h; row++) {
+                int src = (y + row) * TEX_W + x;
+                ib.put(pixels, src, w);
+                // 同步更新"上次上传"的副本，下一帧才能算出脏矩形
+                System.arraycopy(pixels, src, lastUploadPixels, src, w);
+            }
+            // GL 从 position 读到 limit：这里显式把父缓冲限定成"这一块"的字节数。
+            // 用完立刻 clear() 还原 —— limit 收小不会被下次上传继承（视图容量已固定）。
             this.uploadBuf.clear();
-            this.uploadBuf.asIntBuffer().put(pixels);
-            this.uploadBuf.position(0).limit(pixels.length * 4);
+            this.uploadBuf.limit(w * h * 4);
 
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GlStateManager.bindTexture(this.texId);
-            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, TEX_W, TEX_H,
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, w, h,
                     GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE, this.uploadBuf);
+            this.uploadBuf.clear();
             applyTextureParams();
+            this.uploadEver = true;
+            this.forceFullUpload = false;
         }
         pixelDirty = false;
         lastUploadMs = nowMs;
@@ -545,6 +848,8 @@ public final class ScreenCanvas {
         // 私有 direct buffer：每像素 4 字节，容量固定，永不与别的 mod 共享
         this.uploadBuf = ByteBuffer.allocateDirect(TEX_W * TEX_H * 4)
                 .order(ByteOrder.nativeOrder());
+        // 视图在这里一次建好（此时 limit == capacity），之后只管 clear()，不再重建
+        this.uploadIntBuf = this.uploadBuf.asIntBuffer();
 
         // 注册到 TextureManager，保证资源包重载时这张纹理一起被管理/释放
         Minecraft.getMinecraft().getTextureManager().loadTexture(this.location, this.texture);
@@ -979,7 +1284,7 @@ public final class ScreenCanvas {
             return;
         }
 
-        double ratio = DfcFormat.stabilizationRatio(d.stabilization);
+        double ratio = DfcFormat.stabilizationRatio(d.stabilization, d.stabilizers);
         // 带运行上下文的档位：停堆时 0 稳定度是"没开机"，不是"危急"。
         // 判据见 ScreenLayout.stabLevel —— 与事件日志用的是同一个口子。
         int lv = ScreenLayout.stabLevel(d);
