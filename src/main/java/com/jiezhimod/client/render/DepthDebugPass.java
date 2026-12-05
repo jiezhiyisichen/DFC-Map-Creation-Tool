@@ -146,7 +146,7 @@ public class DepthDebugPass {
      *   color   = scene + Σ(lightColor * atten * spot)
      * </pre>
      * 光源不再写死，而是由 {@link AlarmSpotlights} 每帧挑出最近的真实警报灯。
-     * 数组长度 8（v5.2.0 起）必须与 {@link AlarmSpotlights#MAX_LIGHTS} 一致 ——
+     * 数组长度 32（v5.8.0 起）必须与 {@link AlarmSpotlights#MAX_LIGHTS} 一致 ——
      * 两边对不上时不会报错，只会静默截断多出来的光源。
      *
      * <p><b>循环里为什么用权重而不 break</b>：桌面 GLSL 1.20 其实允许动态 break，
@@ -172,11 +172,11 @@ public class DepthDebugPass {
             + "uniform mat4  uInvProj;\n"
             + "uniform mat4  uInvView;\n"
             + "uniform int   uLightCount;\n"
-            + "uniform vec3  uLightPos[8];\n"
-            + "uniform vec3  uLightDir[8];\n"
-            + "uniform vec4  uLightColorRange[8];\n"
-            + "uniform vec4  uLightCone[8];\n"
-            + "uniform vec4  uLightPlane[8];\n"
+            + "uniform vec3  uLightPos[32];\n"
+            + "uniform vec3  uLightDir[32];\n"
+            + "uniform vec4  uLightColorRange[32];\n"
+            + "uniform vec4  uLightCone[32];\n"
+            + "uniform vec4  uLightPlane[32];\n"
             + "uniform int   uHasScene;\n"
             + "\n"
             + "const int   MODE        = 2;\n"
@@ -233,13 +233,16 @@ public class DepthDebugPass {
             + "    }\n"
             + "\n"
             + "    vec3 sum = vec3(0.0);\n"
-            + "    for (int i = 0; i < 8; i++) {\n"
+            + "    for (int i = 0; i < 32; i++) {\n"
             + "        float w = (i < uLightCount) ? 1.0 : 0.0;\n"
             + "        vec3  toLight = uLightPos[i] - world;\n"
             + "        float dist = length(toLight);\n"
             + "        vec3  L = toLight / max(dist, 0.0001);\n"
             + "        float theta = dot(-L, uLightDir[i]);\n"
-            + "        float spot = smoothstep(uLightCone[i].y, uLightCone[i].x, theta);\n"
+            + "        // uLightCone[i].z == 1 -> point light (SIGN): spot is 1, distance-only.\n"
+            + "        // (a bare cosInner=1 / cosOuter=-1 would leave center at 50% brightness.)\n"
+            + "        float spot = mix(smoothstep(uLightCone[i].y, uLightCone[i].x, theta),\n"
+            + "                         1.0, uLightCone[i].z);\n"
             + "        float atten = 1.0 / (1.0 + 0.07 * dist + 0.005 * dist * dist);\n"
             + "        float rmax = uLightColorRange[i].w;\n"
             + "        atten *= 1.0 - smoothstep(rmax * 0.45, rmax, dist);\n"
@@ -800,7 +803,8 @@ public class DepthDebugPass {
                     this.spotlights.rgb[s], this.spotlights.rgb[s + 1], this.spotlights.rgb[s + 2],
                     this.spotlights.range[i]);
             GL20.glUniform4f(uniformLightCone + i,
-                    this.spotlights.cone[i * 2], this.spotlights.cone[i * 2 + 1], 0.0F, 0.0F);
+                    this.spotlights.cone[i * 2], this.spotlights.cone[i * 2 + 1],
+                    this.spotlights.omni[i], 0.0F);
             GL20.glUniform4f(uniformLightPlane + i,
                     this.spotlights.plane[i * 4], this.spotlights.plane[i * 4 + 1],
                     this.spotlights.plane[i * 4 + 2], this.spotlights.plane[i * 4 + 3]);

@@ -829,6 +829,14 @@ def main():
     if "RenderAlarmLight" not in _cp:
         print("      ClientProxy: 没有绑定 RenderAlarmLight（方块是 INVISIBLE，不绑就等于空气）")
         return 1
+    # ★ v5.6.4：灯罩里只许有一片旋转灯片；旧的对置双反光板会把整个罩子映成一片色
+    if "blade(" not in _alr:
+        print("      RenderAlarmLight: 灯罩内必须是单灯片（blade(...)）——"
+              " 退回两块对置反光板就又会变成「两个三角形在转、颜色糊满灯罩」")
+        return 1
+    if "reflector(" in _alr:
+        print("      RenderAlarmLight: 还留着 reflector(...) 双反光板 —— v5.6.4 已换成单灯片")
+        return 1
 
     # ---- 入游提示（v5.2.1）----
     _wn_path = os.path.join(java_src_probe, "com", "jiezhimod", "client", "WelcomeNotice.java")

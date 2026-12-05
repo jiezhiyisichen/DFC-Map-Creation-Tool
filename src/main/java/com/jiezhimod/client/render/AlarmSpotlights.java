@@ -1,6 +1,7 @@
 package com.jiezhimod.client.render;
 
 import com.jiezhimod.JiezhiMod;
+import com.jiezhimod.api.ISpotLightSource;
 import com.jiezhimod.block.BlockAlarmLight;
 import com.jiezhimod.block.TileAlarmLight;
 import net.minecraft.block.state.IBlockState;
@@ -56,17 +57,18 @@ public final class AlarmSpotlights {
     /**
      * 着色器里 {@code uLightPos[N]} 的长度，两边必须一致。
      *
-     * <h3>★ v5.2.0：4 → 8</h3>
-     * 挂壁灯恢复 2 束之后，<b>两盏挂壁灯就把 4 个槽位吃满了</b>，第三盏会被
-     * {@code count < MAX_LIGHTS} 静默截掉。8 个槽位 = 4 盏挂壁灯 / 8 盏立杆灯 /
-     * 任意组合 8 条光束。桌面 GPU 的 {@code MAX_FRAGMENT_UNIFORM_VECTORS} 都远大于
-     * 8×5=40 个 vec4，代价只是片元着色器多跑 4 次空循环（权重 0，结果不变）。
+     * <h3>★ v5.2.0：4 → 8；★ v5.8.0：8 → 32</h3>
+     * 32 路 = 最多 16 盏挂壁灯 / 32 盏立杆灯 / 任意第三方 {@link ISpotLightSource} 点光源。
+     * 片元着色器里 {@code MAX_LIGHTS} 次循环每像素都要跑，所以有"按玩家距离取最近 32 个"的
+     * 截断逻辑 —— 离得远的灯权重本来就低，跳过不影响画面。
      *
      * <p>★ 改这个数必须同步三处：本常量、{@link DepthDebugPass} 的 {@code uniform ... [N]}
      * 声明、以及那个 {@code for (int i = 0; i < N; i++)} 循环上限。
-     * Java 侧的 {@code pos/dir/rgb/cone/range/plane} 数组都由本常量算长度，会自动跟随。</p>
+     * Java 侧的 {@code pos/dir/rgb/cone/omni/range/plane} 数组都由本常量算长度，会自动跟随。
+     * （{@code uniform vec4[N]} 每个占 1 个 uniform slot，32×5=160，桌面 GPU 的
+     *  {@code MAX_FRAGMENT_UNIFORM_VECTORS} 通常 &ge; 1024，安全。）</p>
      */
-    public static final int MAX_LIGHTS = 8;
+    public static final int MAX_LIGHTS = 32;
 
     /** 搜索半径（格） */
     private static final double SCAN_RADIUS = 64.0D;
@@ -182,6 +184,11 @@ public final class AlarmSpotlights {
     public final float[] rgb = new float[MAX_LIGHTS * 3];
     /** cosInner, cosOuter × {@link #MAX_LIGHTS} */
     public final float[] cone = new float[MAX_LIGHTS * 2];
+    /**
+     * 全向标志 × {@link #MAX_LIGHTS}：1 = 点光源（{@link LightType#SIGN}），
+     * 着色器据此把锥体判定 {@code spot} 恒置 1，只剩距离衰减。
+     */
+    public final float[] omni = new float[MAX_LIGHTS];
     /** 射程 × {@link #MAX_LIGHTS} */
     public final float[] range = new float[MAX_LIGHTS];
     /**
@@ -193,15 +200,39 @@ public final class AlarmSpotlights {
     /** 本帧有效光源数（0 = 附近没有开着的警报灯） */
     public int count;
 
-    /** 候选灯缓存（只在重扫时改动） */
-    private final List<TileAlarmLight> lamps = new ArrayList<TileAlarmLight>();
-    private final List<TileAlarmLight> scratch = new ArrayList<TileAlarmLight>();
+    /** 候选灯缓存（只在重扫时改动；v5.8.0 起装的是所有 {@link ISpotLightSource}，不再只认警报灯） */
+    private final List<TileEntity> lamps = new ArrayList<TileEntity>();
+    private final List<TileEntity> scratch = new ArrayList<TileEntity>();
+    /** 每帧"过滤 + 按距离排序"后的待发光源（复用，不每帧 new） */
+    private final List<TileEntity> frame = new ArrayList<TileEntity>();
 
     private World scannedWorld;
     private int rescanTimer;
     private double scanX;
     private double scanY;
     private double scanZ;
+    private double camX;
+    private double camY;
+    private double camZ;
+
+    /**
+     * 按玩家距离升序的比较器 —— "最近 32 个"的稳定排序。
+     * 距离并列时按坐标 tie-break，避免两盏等距的灯每帧互抢槽位、光斑跟着抖。
+     */
+    private final Comparator<TileEntity> distanceOrder = new Comparator<TileEntity>() {
+        @Override
+        public int compare(TileEntity a, TileEntity b) {
+            double da = a.getPos().distanceSq(camX, camY, camZ);
+            double db = b.getPos().distanceSq(camX, camY, camZ);
+            if (da < db) {
+                return -1;
+            }
+            if (da > db) {
+                return 1;
+            }
+            return a.getPos().compareTo(b.getPos());
+        }
+    };
 
     /** 日志节流：只在"有没有灯 / 是哪盏"变化时打一行 */
     private String lastReport = "";
@@ -214,52 +245,59 @@ public final class AlarmSpotlights {
         this.count = 0;
         if (world == null) {
             this.lamps.clear();
+            this.frame.clear();
             this.scannedWorld = null;
             return;
         }
         maybeRescan(world, camX, camY, camZ);
 
-        // ---- 每帧：过掉关着 / 已失效 / 不再是本世界的灯，取最近两盏 ----
-        TileAlarmLight bestA = null;
-        TileAlarmLight bestB = null;
-        double distA = Double.MAX_VALUE;
-        double distB = Double.MAX_VALUE;
+        // ---- 每帧：过滤掉关着 / 已失效 / 不再是本世界的，然后按距离升序 ----
+        this.camX = camX;
+        this.camY = camY;
+        this.camZ = camZ;
+        this.frame.clear();
         for (int i = 0; i < this.lamps.size(); i++) {
-            TileAlarmLight te = this.lamps.get(i);
+            TileEntity te = this.lamps.get(i);
             if (te == null || te.isInvalid() || te.getWorld() != world) {
                 continue;
             }
-            BlockPos p = te.getPos();
-            IBlockState state = world.getBlockState(p);
-            if (!(state.getBlock() instanceof BlockAlarmLight)) {
+            if (!(te instanceof ISpotLightSource)) {
                 continue;
             }
-            if (!state.getValue(BlockAlarmLight.ON).booleanValue()) {
-                continue;
+            if (te instanceof TileAlarmLight) {
+                // 警报灯多一道门槛：必须是"真的开着"的警报灯，且颜色非全黑
+                TileAlarmLight al = (TileAlarmLight) te;
+                BlockPos p = al.getPos();
+                IBlockState state = world.getBlockState(p);
+                if (!(state.getBlock() instanceof BlockAlarmLight)) {
+                    continue;
+                }
+                if (!state.getValue(BlockAlarmLight.ON).booleanValue()) {
+                    continue;
+                }
+                if (al.config().color == 0) {
+                    continue; // 全黑 = 没有可见光，别浪费一个槽位
+                }
             }
-            if (te.config().color == 0) {
-                // 全黑 = 没有可见光，别浪费一个槽位
-                continue;
-            }
-            double d = p.distanceSq(camX, camY, camZ);
-            if (d < distA) {
-                distB = distA;
-                bestB = bestA;
-                distA = d;
-                bestA = te;
-            } else if (d < distB) {
-                distB = d;
-                bestB = te;
-            }
+            this.frame.add(te);
         }
+        // ★ v5.8.0：distanceSq 升序，最近的最先占槽位；超出 MAX_LIGHTS 的被静默截掉
+        Collections.sort(this.frame, this.distanceOrder);
 
-        if (bestA != null) {
-            emit(bestA, world, partialTicks);
+        TileAlarmLight nearestAlarm = null;
+        for (int i = 0; i < this.frame.size() && this.count < MAX_LIGHTS; i++) {
+            TileEntity te = this.frame.get(i);
+            if (te instanceof TileAlarmLight) {
+                TileAlarmLight al = (TileAlarmLight) te;
+                if (nearestAlarm == null) {
+                    nearestAlarm = al;
+                }
+                emit(al, world, partialTicks);
+            } else {
+                emitGeneric((ISpotLightSource) te);
+            }
         }
-        if (bestB != null) {
-            emit(bestB, world, partialTicks);
-        }
-        report(bestA, world);
+        report(nearestAlarm, world);
     }
 
     // ------------------------------------------------------------------
@@ -276,7 +314,7 @@ public final class AlarmSpotlights {
     }
 
     /**
-     * 重扫 64 格内的区块，缓存所有 {@link TileAlarmLight}。
+     * 重扫 64 格内的区块，缓存所有实现了 {@link ISpotLightSource} 的方块实体。
      *
      * <p>用 {@code Chunk#getTileEntityMap()} 而不是 {@code world.loadedTileEntityList}：
      * 后者是整个维度所有已加载的方块实体（HBM 整合包里轻松上万），
@@ -308,12 +346,13 @@ public final class AlarmSpotlights {
                     continue;
                 }
                 for (TileEntity te : chunk.getTileEntityMap().values()) {
-                    if (!(te instanceof TileAlarmLight) || te.isInvalid()) {
+                    // ★ v5.8.0：不再只认 TileAlarmLight —— 任何 ISpotLightSource 都收集
+                    if (!(te instanceof ISpotLightSource) || te.isInvalid()) {
                         continue;
                     }
                     double d = te.getPos().distanceSq(camX, camY, camZ);
                     if (d <= SCAN_RADIUS_SQ) {
-                        this.scratch.add((TileAlarmLight) te);
+                        this.scratch.add(te);
                     }
                 }
             }
@@ -321,11 +360,10 @@ public final class AlarmSpotlights {
         this.lamps.clear();
         this.lamps.addAll(this.scratch);
 
-        // 稳定排序只是为了让"最近两盏"的并列情况在不同帧里选到同一盏，
-        // 否则两盏等距的灯会每帧互抢槽位，光斑跟着抖。
-        Collections.sort(this.lamps, new Comparator<TileAlarmLight>() {
+        // 稳定排序只是让"最近 32 个"在距离并列时跨帧选到同一批，避免互抢槽位闪抖
+        Collections.sort(this.lamps, new Comparator<TileEntity>() {
             @Override
-            public int compare(TileAlarmLight a, TileAlarmLight b) {
+            public int compare(TileEntity a, TileEntity b) {
                 return a.getPos().compareTo(b.getPos());
             }
         });
@@ -396,8 +434,65 @@ public final class AlarmSpotlights {
             this.rgb[s + 2] = blue * gain;
             this.cone[slot * 2] = cosInner;
             this.cone[slot * 2 + 1] = cosOuter;
+            this.omni[slot] = 0.0F;   // 警报灯是定向光，走锥体判定
             this.count++;
         }
+    }
+
+    /**
+     * 通用点光源发射器（v5.8.0）：任何实现了 {@link ISpotLightSource} 的第三方方块实体。
+     *
+     * <p>统一按<b>点光</b>处理：不生成遮挡平面（{@code plane} 全 0 = 不裁）、
+     * 不做锥体判定（{@code omni = 1}），只按距离衰减、再按 {@code getLightRange()} 削尾。
+     * 方向占位成 {@code (0,1,0)} —— 点光源根本用不到它。</p>
+     */
+    private void emitGeneric(ISpotLightSource src) {
+        if (this.count >= MAX_LIGHTS) {
+            return;
+        }
+        Vec3d p = src.getLightPos();
+        if (p == null) {
+            return;
+        }
+        int argb = src.getLightColor() & 0xFFFFFF;
+        if (argb == 0) {
+            return; // 全黑 = 无可见光
+        }
+        float r = ((argb >> 16) & 0xFF) / 255.0F;
+        float g = ((argb >> 8) & 0xFF) / 255.0F;
+        float b = (argb & 0xFF) / 255.0F;
+        float peak = Math.max(r, Math.max(g, b));
+        float gain = peak < 0.02F ? 0.0F : PEAK / peak;
+        if (gain == 0.0F) {
+            return;
+        }
+
+        LightType type = src.getLightType();
+        if (type == null) {
+            type = LightType.SIGN; // 没给类型 → 最保守的点光
+        }
+        int slot = this.count;
+        int base = slot * 4;
+        this.plane[base] = 0.0F;
+        this.plane[base + 1] = 0.0F;
+        this.plane[base + 2] = 0.0F;
+        this.plane[base + 3] = 0.0F;
+        this.range[slot] = src.getLightRange();
+
+        int s = slot * 3;
+        this.pos[s] = (float) p.x;
+        this.pos[s + 1] = (float) p.y;
+        this.pos[s + 2] = (float) p.z;
+        this.dir[s] = 0.0F;       // 点光用不到方向，占位
+        this.dir[s + 1] = 1.0F;
+        this.dir[s + 2] = 0.0F;
+        this.rgb[s] = r * gain;
+        this.rgb[s + 1] = g * gain;
+        this.rgb[s + 2] = b * gain;
+        this.cone[slot * 2] = type.cosInner();
+        this.cone[slot * 2 + 1] = type.cosOuter();
+        this.omni[slot] = type.omni() ? 1.0F : 0.0F;
+        this.count++;
     }
 
     /**
@@ -447,6 +542,13 @@ public final class AlarmSpotlights {
         this.plane[base + 2] = 0.0F;
         this.plane[base + 3] = 0.0F;
         this.range[slot] = range;
+
+        // ★★★ v5.8.0：点光源（SIGN）不打射线、不生成任何裁剪平面。
+        //   点光是全方位泛光，本就不该有"锥轴撞墙"这回事；Z-Buffer 深度测试已经
+        //   保证被挡的像素画不出来，半空间平面只会把泛光乱切。
+        if (type == LightType.SIGN) {
+            return;
+        }
 
         // ★★★ v5.5.6：挂壁灯彻底不打射线、不生成任何裁剪平面。
         //
@@ -533,14 +635,14 @@ public final class AlarmSpotlights {
     /** 只在"最近那盏灯"变了时打一行，方便从日志判断到底找没找到灯 */
     private void report(TileAlarmLight nearest, World world) {
         String now = nearest == null
-                ? "0"
+                ? (this.count == 0 ? "0" : this.count + "x点光源")
                 : this.lamps.size() + "@" + nearest.getPos().toString();
         if (now.equals(this.lastReport)) {
             return;
         }
         this.lastReport = now;
-        if (nearest == null) {
-            JiezhiMod.warn("[SSS] 64 格内没有开启的警报灯，本帧不画光"
+        if (this.count == 0) {
+            JiezhiMod.warn("[SSS] 64 格内没有开启的光源（警报灯或 ISpotLightSource），本帧不画光"
                     + "（开着的灯才会被收集，检查一下 ON 状态 / 颜色是不是黑的）。");
         }
         // ★ v5.5.7：删除"候选 N 盏 + 光束0 mouth/dir"排查日志。

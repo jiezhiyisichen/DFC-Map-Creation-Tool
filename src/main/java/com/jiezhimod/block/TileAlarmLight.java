@@ -3,6 +3,8 @@ package com.jiezhimod.block;
 import com.jiezhimod.alarm.AlarmConfig;
 import com.jiezhimod.alarm.AlertRules;
 import com.jiezhimod.alarm.AlertSignal;
+import com.jiezhimod.api.ISpotLightSource;
+import com.jiezhimod.client.render.LightType;
 import com.jiezhimod.dfc.DfcSnapshot;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.nbt.NBTTagCompound;
@@ -12,6 +14,7 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ITickable;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 /**
@@ -25,7 +28,7 @@ import net.minecraft.world.World;
  * <p>这里改用 {@code hash(x, y, z)} 当固定相位偏移：不占存档、不用同步、
  * 重进世界也完全一致，而且天然让相邻的灯错开（不会整排同步闪成一条线）。</p>
  */
-public class TileAlarmLight extends TileEntity implements ITickable {
+public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightSource {
 
     private final AlarmConfig cfg = new AlarmConfig();
 
@@ -254,6 +257,45 @@ public class TileAlarmLight extends TileEntity implements ITickable {
         }
         int h = this.pos.getX() * 73856093 ^ this.pos.getY() * 19349663 ^ this.pos.getZ() * 83492791;
         return Math.abs(h % 360);
+    }
+
+    // ==================== ISpotLightSource（v5.8.0 开放 API） ====================
+
+    /** 光源中心 = 方块几何中心。真正的光束起点由 {@code RenderAlarmLight.beamMouth} 另行内缩 */
+    @Override
+    public Vec3d getLightPos() {
+        return new Vec3d(this.pos.getX() + 0.5D, this.pos.getY() + 0.5D, this.pos.getZ() + 0.5D);
+    }
+
+    /** 灯色（RGB；全 0 = 无可见光，收集器会跳过） */
+    @Override
+    public int getLightColor() {
+        return this.cfg.color & 0xFFFFFF;
+    }
+
+    /** 射程按安装方式分档（立杆 8 / 挂壁 10 / 吊顶 10 格） */
+    @Override
+    public float getLightRange() {
+        return lightType().range();
+    }
+
+    /** 安装方式（FLOOR / WALL / CEILING），由灯轴朝向判 */
+    @Override
+    public LightType getLightType() {
+        return lightType();
+    }
+
+    /** 灯轴 → 安装方式；世界没加载 / 不是本方块时兜底为 WALL（最保守：窄锥、单束） */
+    private LightType lightType() {
+        if (this.world == null || this.pos == null) {
+            return LightType.WALL;
+        }
+        IBlockState st = this.world.getBlockState(this.pos);
+        if (!(st.getBlock() instanceof BlockAlarmLight)) {
+            return LightType.WALL;
+        }
+        net.minecraft.util.math.Vec3i n = st.getValue(BlockAlarmLight.FACING).getDirectionVec();
+        return LightType.classify(new Vec3d(n.getX(), n.getY(), n.getZ()));
     }
 
     @Override

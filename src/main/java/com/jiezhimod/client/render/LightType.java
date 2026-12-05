@@ -44,7 +44,19 @@ public enum LightType {
      */
     WALL(15.0F, 45.0F, 10.0F, "挂壁"),
     /** 吊挂：贴天花板朝下装，顶灯模式 —— 宽锥、长射程、垂直向下 */
-    CEILING(45.0F, 75.0F, 10.0F, "吊装");
+    CEILING(45.0F, 75.0F, 10.0F, "吊装"),
+    /**
+     * 点光源 / 指示牌（v5.8.0 起，开放给第三方 {@code ISpotLightSource}）。
+     *
+     * <h3>为什么锥角写 0°/180°</h3>
+     * 全方位泛光没有"锥轴"，0°（内）/ 180°（外）只表达"覆盖整个球面"的语义。
+     * 着色器里真正的全向判定不靠这对 cos —— 而是看 {@link #omni()} 标志：
+     * {@code spot = mix(smoothstep(cosOuter, cosInner, theta), 1.0, omni)}，
+     * 所以点光源的 {@code spot} 恒为 1，只剩距离衰减。
+     * <b>千万别</b>直接拿 {@code cosInner=cos(0°)=1, cosOuter=cos(180°)=-1} 塞进
+     * {@code smoothstep}：那样中心像素的 theta=0 会落在平滑段正中间、只亮 50%。
+     */
+    SIGN(0.0F, 180.0F, 8.0F, "点光源");
 
     /** {@code 0.5} 这个阈值与 v4.x 的 {@code isWallMounted} 完全一致，别改 */
     private static final double AXIS_Y_THRESHOLD = 0.5D;
@@ -101,6 +113,16 @@ public enum LightType {
     /** 是否挂壁装（与 {@code axis.y} 阈值同源，别另写一份判断） */
     public boolean wallMounted() {
         return this == WALL;
+    }
+
+    /**
+     * 是否是全向点光源（无锥体判定）。
+     *
+     * <p>只有 {@link #SIGN} 是。着色器据此把 {@code spot} 恒置 1，
+     * 光只按 {@code 1/(1+0.07d+0.005d²)} 距离衰减、再按射程削尾。</p>
+     */
+    public boolean omni() {
+        return this == SIGN;
     }
 
     /**

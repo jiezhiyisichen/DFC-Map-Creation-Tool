@@ -177,8 +177,9 @@ FLOOR(35.0F, 55.0F, 8.0F, "立杆")
 ## 六、性能
 
 - 每帧只遍历 64 格内的**候选灯缓存**（通常 0~10 盏），每 40 帧或移动 2 格才重扫区块
-- 着色器固定 4 个光源槽位，`for (int i = 0; i < 4; i++)`，超出的用 `w = 0` 跳过
-- 射线只在**收集阶段**打（每帧每束 1 条，最多 8 条 = `MAX_LIGHTS`），不在着色器里做
+- 着色器固定 32 个光源槽位，`for (int i = 0; i < 32; i++)`，超出的用 `w = 0` 跳过；
+  收集时按玩家 `distanceSq` 升序，超出 32 个只取最近 32 个
+- 射线只在**收集阶段**打（每帧每束 1 条，最多 32 条 = `MAX_LIGHTS`），不在着色器里做
 
 ---
 
@@ -190,3 +191,31 @@ FLOOR(35.0F, 55.0F, 8.0F, "立杆")
 3. **不要在 `RenderWorldLast` 里改完 GL 状态不还原** —— 所有状态改动必须 `try/finally`。
 4. **不要在方块里写第二份"朝向 / 光锥 / 射程"判断** —— 只会造成两边对不上。
 5. **不要用 `FBO` 同时当渲染目标和纹理输入** —— 必须读写分离。
+
+---
+
+## 八、如何让你的模组方块接入 SSS 光照系统（v5.8.0 开放 API）
+
+只要你的方块实体实现 `com.jiezhimod.api.ISpotLightSource`，它就会被自动收集成一路上屏空间光源，**无需改本模组任何代码**。
+
+```java
+// 你的方块实体
+import com.jiezhimod.api.ISpotLightSource;
+import com.jiezhimod.client.render.LightType;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.math.Vec3d;
+
+public class TileNeonSign extends TileEntity implements ISpotLightSource {
+    @Override public Vec3d     getLightPos()   { return new Vec3d(pos.getX()+0.5, pos.getY()+0.5, pos.getZ()+0.5); }
+    @Override public int       getLightColor() { return 0xFF8822; }      // 0xRRGGBB，全 0 = 不发光
+    @Override public float     getLightRange() { return 8.0F; }          // 射程（格）
+    @Override public LightType getLightType()  { return LightType.SIGN; } // 点光源
+}
+```
+
+要点：
+
+- **类型**：第三方只建议返回 `LightType.SIGN`（点光源 / 泛光，按距离衰减、不做锥体判定）。
+  `FLOOR / WALL / CEILING` 是本模组旋转警示灯专用的定向光，需要灯轴朝向才能算光束方向，第三方没有灯轴时别用。
+- **范围**：只在玩家 64 格内、且每帧按距离取最近 32 个，太远或太挤会被跳过。
+- **无方向**：点光不需要朝向，收集器自动给占位方向并把锥体判定恒置 1。
