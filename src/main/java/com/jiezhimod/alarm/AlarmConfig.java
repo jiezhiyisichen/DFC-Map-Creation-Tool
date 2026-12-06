@@ -17,8 +17,8 @@ public class AlarmConfig {
 
     /** 灯光颜色 0xRRGGBB */
     public int color = 0xFF3A3A;
-    /** 转速（转/分），0 = 只亮不转 */
-    public int rpm = 20;
+    /** 转速（转/分），0 = 只亮不转。默认值取报警联动的默认档（30） */
+    public int rpm = AlertRules.RPM_DEFAULT;
     /** 开 / 关 */
     public boolean on;
 

@@ -26,7 +26,7 @@ import java.util.List;
  *
  * 【为什么值得单独一块屏】自定义屏能看"这台机器的某个罐有多少液"，但看不出
  * "这台激光开没开、够不够冷凝胶、透镜还能撑几次"。这一页把每台激光的体检结果
- * 摊开，并且快到极限时直接在底部弹一条告警。
+ * 摊开，并且快到极限时直接在底部弹一条报警。
  */
 public class BlockDfcLaser extends BlockCustomScreen {
 

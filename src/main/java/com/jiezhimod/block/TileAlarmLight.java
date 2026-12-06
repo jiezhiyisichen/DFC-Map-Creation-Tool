@@ -3,11 +3,13 @@ package com.jiezhimod.block;
 import com.jiezhimod.alarm.AlarmConfig;
 import com.jiezhimod.alarm.AlertRules;
 import com.jiezhimod.alarm.AlertSignal;
+import com.jiezhimod.alarm.ColorLayer;
 import com.jiezhimod.api.ISpotLightSource;
 import com.jiezhimod.client.render.LightType;
 import com.jiezhimod.dfc.DfcSnapshot;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.network.NetworkManager;
 import net.minecraft.network.play.server.SPacketUpdateTileEntity;
 import net.minecraft.tileentity.TileEntity;
@@ -16,6 +18,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 旋转警示灯的方块实体：只存"长什么样"（颜色 / 转速 / 开关），不存相位。
@@ -32,23 +37,51 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
 
     private final AlarmConfig cfg = new AlarmConfig();
 
+    // ==================== 颜色叠加（v5.8.1） ====================
+
+    /**
+     * **基础色**：玩家用染料刷的、报警联动按等级给的、或者控制台默认的那一份。
+     *
+     * <p>它和 {@link #cfg}.color 是两回事：{@code cfg.color} 是**此刻真正画出去的颜色**，
+     * 可能被某个激活中的颜色控制器覆盖；{@code baseColor} 是"没人覆盖时该是什么颜色"。
+     * 关掉控制器之后要能准确退回这一份，所以必须分开存。</p>
+     */
+    private int baseColor = 0xFF3A3A;
+
+    /**
+     * 颜色层栈：按<b>激活顺序</b>排列，最后一个（栈顶）生效。
+     *
+     * <p>玩家要的语义就是栈：C1 黄激活 → 黄；C1 还在时 C2 橙激活 → 橙；
+     * 关掉 C2 → 弹栈 → 回到 C1 的黄。见 {@link ColorLayer}。</p>
+     */
+    private final List<ColorLayer> layers = new ArrayList<ColorLayer>();
+
     /** 坐标哈希出来的相位偏移（度），渲染时直接加在转角上 */
     private float phaseOffset;
 
-    // ==================== 告警联动（v4.5） ====================
+    // ==================== 报警联动（v4.5） ====================
 
     /**
      * 绑定的**数据源**（一块 DFC 显示屏 / 激光显示屏的坐标）。{@code null} = 不联动，
      * 只受控制台 / 染料 / 红石摆布。
      *
      * <p>★ 联动期间**控制台的推送会被忽略**（见 {@link #applyConsoleConfig}）——
-     * 否则控制台每次红石沿都会把颜色刷回统一色，告警就白做了。
+     * 否则控制台每次红石沿都会把颜色刷回统一色，报警就白做了。
      * 但绑定动作本身是玩家显式操作：重新用链接器绑控制台会先把数据源清掉。</p>
      */
     private BlockPos source;
 
     /** 上一次判出来的等级（-1 = 还没判过）；只在变化时下发，避免每 10 刻刷包 */
     private int alertLevel = -1;
+
+    /**
+     * 当前这盏灯是不是**报警点亮**的（v5.8.6）。
+     *
+     * <p>亮灭有两个来源：开关控制器、报警联动。谁点亮的谁负责关 ——
+     * 报警等级回落到 0 时只能关"自己点亮的"，否则会把红石通着电的灯一起关掉，
+     * 玩家看到的就是"转速设好了却不转"。</p>
+     */
+    private boolean litByAlert;
 
     /** 轮询节流：读 DFC 要走一堆反射，别每刻都来 */
     private static final int SCAN_TICKS = 10;
@@ -93,7 +126,11 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
     }
 
     /**
-     * 写入一份新配置（控制台触发 / 染料刷色都走这里）。
+     * 写入一份新配置（染料刷色 / 报警联动 / 开关控制器都走这里）。
+     *
+     * <p>注意这里写的是**基础色**：如果当前有颜色控制器压在栈顶，
+     * 画面仍然是栈顶那一层的颜色（{@link #effectiveColor()}），
+     * 关掉控制器后才会退回刚写进来的这份。</p>
      *
      * <p>顺带把 {@code ON} 写进方块状态：{@code getLightValue} 是按状态返回的，
      * 光改方块实体，原版光照不会跟着变（而且客户端也拿不到）。</p>
@@ -102,10 +139,64 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         if (next == null) {
             return;
         }
-        boolean changed = !next.sameAs(this.cfg);
-        this.cfg.color = next.color;
-        this.cfg.rpm = AlarmConfig.clampRpm(next.rpm);
-        this.cfg.on = next.on;
+        this.baseColor = next.color & 0xFFFFFF;
+        this.applyResolved(next.rpm, next.on);
+    }
+
+    /**
+     * 开关控制器专用入口：只改亮灭，颜色 / 转速沿用现状。
+     *
+     * <p>★ 刻意<b>不</b>看 {@link #isAuto()}：报警联动管的是颜色，
+     * 而"这个灯到底亮不亮"是开关控制器的职责，两者互不越界。</p>
+     */
+    public void applySwitch(boolean on) {
+        this.litByAlert = false;   // 开关（或玩家）接管亮灭，报警不再对它负责
+        this.applyResolved(this.cfg.rpm, on);
+    }
+
+    /**
+     * 报警联动专用入口（v5.8.6）：**只改基础色与亮灭，转速原样保留**。
+     *
+     * <p>为什么要单开一个入口而不是复用 {@code applyConfig}：{@code applyConfig}
+     * 会把 rpm 一起写进去，于是"温度一波动 → 转速被报警改回默认"，
+     * 玩家在开关控制器里设的档位当场失效。报警回答的是"什么颜色"，
+     * 转速回答的是"装在哪、想多显眼"，两件事必须分开。</p>
+     */
+    public void applyAlert(int color, boolean lit) {
+        this.baseColor = color & 0xFFFFFF;
+        // 报警**只负责把自己点亮的灯关掉**，绝不关别人点亮的灯：
+        //   开关控制器通着电、显示器这边等级回落到 0（比如反应堆降到 100°C 以下），
+        //   以前会把灯一起关掉 —— 表现就是"红石通着、转速设好了，灯却不转"（v5.8.6 实机）。
+        boolean targetOn = lit ? true : (this.litByAlert ? false : this.cfg.on);
+        this.litByAlert = lit;
+        this.applyResolved(this.cfg.rpm, targetOn);
+    }
+
+    /**
+     * 开关控制器专用入口（带转速，v5.8.5）：只改亮灭与转速，颜色沿用现状。
+     *
+     * <p>转速和颜色一样是**"控制器说了算"的量**，但两台控制器管的是不同维度：
+     * 颜色控制器管色相、开关控制器管亮灭 + 转多快。这样"红灯转 90 rpm 示警"
+     * 和"黄灯慢转表示注意"可以只用一台颜色控制器 + 一台开关控制器搞定。</p>
+     */
+    public void applySwitch(boolean on, int rpm) {
+        this.litByAlert = false;   // 同上：亮灭交给开关控制器
+        this.applyResolved(AlarmConfig.clampRpm(rpm), on);
+    }
+
+    /**
+     * 三个入口共用的收尾：重算生效色 → 落盘 → 同步方块状态 + 广播。
+     *
+     * @param rpm 目标转速（会被 clamp）
+     * @param on  目标亮灭
+     */
+    private void applyResolved(int rpm, boolean on) {
+        int eff = this.effectiveColor();
+        int nextRpm = AlarmConfig.clampRpm(rpm);
+        boolean changed = this.cfg.color != eff || this.cfg.rpm != nextRpm || this.cfg.on != on;
+        this.cfg.color = eff;
+        this.cfg.rpm = nextRpm;
+        this.cfg.on = on;
         if (this.world != null && !this.world.isRemote) {
             IBlockState state = this.world.getBlockState(this.pos);
             if (state.getBlock() instanceof BlockAlarmLight
@@ -113,35 +204,125 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
                 this.world.setBlockState(this.pos,
                         state.withProperty(BlockAlarmLight.ON, Boolean.valueOf(this.cfg.on)), 3);
             }
+            // 基础色 / 层栈都可能变了而生效色没变（被上层盖着），所以无条件标脏；
+            // 只有画面真的变了才发包，避免平白刷 96 格内的玩家。
+            this.markDirty();
             if (changed) {
-                this.markDirty();
                 this.broadcastState();
             }
         }
     }
 
-    /**
-     * 控制台推送专用入口：**联动中的灯不理会**。
-     *
-     * <p>控制台每次红石沿都会把统一配置推给成员，如果它也能改联动灯，
-     * 那告警颜色刚亮起来就被刷回红色常亮 —— 联动等于没做。
-     * 想改回手动控制，用链接器重新把这盏灯绑到控制台即可（那会清掉数据源）。</p>
-     */
-    public void applyConsoleConfig(AlarmConfig next) {
-        if (this.isAuto()) {
-            return;
+    // ==================== 颜色层（v5.8.1） ====================
+
+    /** 此刻真正该显示的颜色：栈顶那层，没有层就是基础色 */
+    public int effectiveColor() {
+        for (int i = this.layers.size() - 1; i >= 0; i--) {
+            ColorLayer l = this.layers.get(i);
+            if (l.pos != null) {
+                return l.color & 0xFFFFFF;
+            }
         }
-        this.applyConfig(next);
+        return this.baseColor & 0xFFFFFF;
     }
 
-    // ==================== 告警轮询 ====================
+    public int baseColor() {
+        return this.baseColor & 0xFFFFFF;
+    }
+
+    /** 当前压着几层（GUI / 调试提示用） */
+    public int layerCount() {
+        return this.layers.size();
+    }
+
+    /**
+     * 颜色控制器通电：把它的颜色压到栈顶。
+     *
+     * <p>同一台控制器重复激活只会**更新**自己那一层并被移到栈顶，
+     * 绝不会叠出两层 —— 否则"关掉 C1"就只能弹掉一层，灯会永远卡在 C1 的颜色上。</p>
+     */
+    public void pushColorLayer(BlockPos ctrl, int color) {
+        if (ctrl == null) {
+            return;
+        }
+        this.removeLayerInternal(ctrl);
+        this.layers.add(new ColorLayer(ctrl, color));
+        this.applyResolved(this.cfg.rpm, this.cfg.on);
+    }
+
+    /** 颜色控制器断电：把自己那一层弹掉，剩下的最上层（或基础色）接手 */
+    public void popColorLayer(BlockPos ctrl) {
+        if (this.removeLayerInternal(ctrl)) {
+            this.applyResolved(this.cfg.rpm, this.cfg.on);
+        }
+    }
+
+    /**
+     * 控制器在 GUI 里改了颜色。
+     *
+     * <p>只有**这一台已经激活**（层存在）时才立刻影响画面；没激活的话，
+     * 新颜色就只存在控制器自己的配置里，等下次通电再压栈 —— 这正好是
+     * 玩家要的"不管灯开没开，改的就是它的设定色"。</p>
+     */
+    public void updateColorLayer(BlockPos ctrl, int color) {
+        for (ColorLayer l : this.layers) {
+            if (l.sameOwner(ctrl)) {
+                l.color = color & 0xFFFFFF;
+                this.applyResolved(this.cfg.rpm, this.cfg.on);
+                return;
+            }
+        }
+    }
+
+    private boolean removeLayerInternal(BlockPos ctrl) {
+        for (int i = this.layers.size() - 1; i >= 0; i--) {
+            if (this.layers.get(i).sameOwner(ctrl)) {
+                this.layers.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 清掉"控制器已经不存在"的层。
+     *
+     * <p>为什么必须清：颜色控制器被拆掉时不会有人来通知这盏灯（灯可能隔着半张地图）。
+     * 不清的话那层颜色会永远压在栈顶，玩家怎么弄都改不回来。</p>
+     */
+    private void pruneLayers() {
+        if (this.world == null || this.world.isRemote || this.layers.isEmpty()) {
+            return;
+        }
+        boolean removed = false;
+        for (int i = this.layers.size() - 1; i >= 0; i--) {
+            BlockPos p = this.layers.get(i).pos;
+            if (p == null) {
+                this.layers.remove(i);
+                removed = true;
+                continue;
+            }
+            if (!this.world.isBlockLoaded(p)) {
+                continue;   // 没加载 ≠ 拆了，保持现状
+            }
+            if (!(this.world.getTileEntity(p) instanceof TileAlarmColor)) {
+                this.layers.remove(i);
+                removed = true;
+            }
+        }
+        if (removed) {
+            this.applyResolved(this.cfg.rpm, this.cfg.on);
+        }
+    }
+
+    // ==================== 报警轮询 ====================
 
     /**
      * 每 {@link #SCAN_TICKS} 刻读一次数据源，等级变了才改颜色。
      *
      * <p>为什么是"变了才改"：{@link #applyConfig} 会 {@code setBlockState} +
      * {@link #broadcastState()}（给 96 格内每个玩家发 TE 包）。每刻无脑写就是
-     * v4.4 灯圈那种卡顿的来源，而告警状态几分钟也不一定变一次。</p>
+     * v4.4 灯圈那种卡顿的来源，而报警状态几分钟也不一定变一次。</p>
      */
     @Override
     public void update() {
@@ -152,6 +333,8 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
             return;
         }
         this.scanTimer = SCAN_TICKS;
+        // 顺手清掉"控制器已经被拆"的层：灯可能离控制器很远，没人会来通知它
+        this.pruneLayers();
         this.poll();
     }
 
@@ -161,6 +344,17 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
             return;
         }
         TileEntity te = this.world.getTileEntity(this.source);
+        // ★ 老存档里可能记的是显示器的**非控制器格**（多方块只有控制器那格有方块实体）。
+        //   点在旁边那几格时取不到 TE，以前就直接判"没数据源"⇒ 灯永远不联动。
+        //   这里补一次换算：是显示器的一部分就找控制器。
+        if (te == null
+                && com.jiezhimod.block.ScreenMultiblock.isPart(
+                        this.world.getBlockState(this.source).getBlock())) {
+            BlockPos ctrl = com.jiezhimod.block.ScreenMultiblock.findController(this.world, this.source);
+            if (ctrl != null) {
+                te = this.world.getTileEntity(ctrl);
+            }
+        }
         AlertSignal sig;
         if (te instanceof TileDfcScreen) {
             TileDfcScreen screen = (TileDfcScreen) te;
@@ -179,11 +373,10 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
             return;
         }
         this.alertLevel = sig.level;
-        AlarmConfig next = this.cfg.copy()
-                .withColor(AlertRules.colorFor(sig.level))
-                .withRpm(AlertRules.rpmFor(sig.level))
-                .withOn(AlertRules.litFor(sig.level));
-        this.applyConfig(next);
+        // 报警等级给的只是**基础色**：颜色控制器若正压在栈顶，画面上仍是它那层颜色。
+        // ★ 只改颜色 + 亮灭，**不碰转速**：转速归开关控制器（没绑就用默认档），
+        //   否则玩家把转速调好，温度一波动就被报警改回去（v5.8.6 定案）。
+        this.applyAlert(AlertRules.colorFor(sig.level), AlertRules.litFor(sig.level));
         dbgAlert(sig);
     }
 
@@ -335,6 +528,19 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
                 ? new BlockPos(compound.getInteger("AlarmSrcX"),
                         compound.getInteger("AlarmSrcY"), compound.getInteger("AlarmSrcZ"))
                 : null;
+        // 旧存档只有 AColor（= 当时的颜色），把它当基础色，层栈为空
+        this.baseColor = compound.hasKey("ABaseColor")
+                ? (compound.getInteger("ABaseColor") & 0xFFFFFF)
+                : (this.cfg.color & 0xFFFFFF);
+        this.layers.clear();
+        NBTTagList list = compound.getTagList("ALayers", 10);
+        for (int i = 0; i < list.tagCount(); i++) {
+            NBTTagCompound t = list.getCompoundTagAt(i);
+            BlockPos p = new BlockPos(t.getInteger("X"), t.getInteger("Y"), t.getInteger("Z"));
+            this.layers.add(new ColorLayer(p, t.getInteger("C")));
+        }
+        // AColor 存的是"当时生效的颜色"，层栈重放一遍才是当前该画的那一份
+        this.cfg.color = this.effectiveColor();
         // 等级不存盘：重载后 10 刻内会重新判一次，存了反而可能和现场不符
         this.alertLevel = -1;
         this.scanTimer = 0;
@@ -344,6 +550,20 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
     public NBTTagCompound writeToNBT(NBTTagCompound compound) {
         super.writeToNBT(compound);
         this.cfg.writeToNBT(compound);
+        compound.setInteger("ABaseColor", this.baseColor & 0xFFFFFF);
+        NBTTagList list = new NBTTagList();
+        for (ColorLayer l : this.layers) {
+            if (l.pos == null) {
+                continue;
+            }
+            NBTTagCompound t = new NBTTagCompound();
+            t.setInteger("X", l.pos.getX());
+            t.setInteger("Y", l.pos.getY());
+            t.setInteger("Z", l.pos.getZ());
+            t.setInteger("C", l.color & 0xFFFFFF);
+            list.appendTag(t);
+        }
+        compound.setTag("ALayers", list);
         if (this.source != null) {
             compound.setInteger("AlarmSrcX", this.source.getX());
             compound.setInteger("AlarmSrcY", this.source.getY());
@@ -356,6 +576,9 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
     public NBTTagCompound getUpdateTag() {
         NBTTagCompound c = super.getUpdateTag();
         this.cfg.writeToNBT(c);
+        // AColor 已经是"生效色"，客户端拿它画画面就够；ABaseColor 顺手带上，
+        // 免得客户端那份 baseColor 一直停在默认值（将来若在客户端算色就会跳）。
+        c.setInteger("ABaseColor", this.baseColor & 0xFFFFFF);
         return c;
     }
 
@@ -367,6 +590,9 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
     @Override
     public void onDataPacket(NetworkManager net, SPacketUpdateTileEntity pkt) {
         this.cfg.readFromNBT(pkt.getNbtCompound());
+        if (pkt.getNbtCompound().hasKey("ABaseColor")) {
+            this.baseColor = pkt.getNbtCompound().getInteger("ABaseColor") & 0xFFFFFF;
+        }
         this.phaseOffset = this.phaseFromPos();
         if (this.world != null) {
             // 方块状态里的 ON 也要跟上，否则原版光照还是旧的那一档

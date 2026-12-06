@@ -84,9 +84,64 @@ public class TileDfcScreen extends TileEntity implements ITickable {
     /** 可选的刷新率（毫秒）。调试界面按这个表出按钮，服务端也按它校验 */
     public static final int[] REFRESH_CHOICES_MS = {50, 100, 200, 500, 1000};
 
+    // ==================== 温度报警阈值（调试棒可调） ====================
+    /** 自定义的"黄"阈值（摄氏度）。0 = 未自定义，按熔点 85% 算 */
+    private double warnTemp;
+    /** 自定义的"红"阈值（摄氏度）。0 = 未自定义，按熔点 100% 算 */
+    private double critTemp;
+
     public int getIntervalTicks() {
         return this.intervalTicks;
     }
+
+    public double getWarnTemp() {
+        return this.warnTemp;
+    }
+
+    public double getCritTemp() {
+        return this.critTemp;
+    }
+
+    /** 生效中的黄阈值（没自定义时按熔点 85% 折算，给界面显示"实际是几度"） */
+    public double effectiveWarnTemp() {
+        if (this.warnTemp > 0.0D) {
+            return this.warnTemp;
+        }
+        return this.data.meltingPoint > 0 ? this.data.meltingPoint * 0.85D : 0.0D;
+    }
+
+    /** 生效中的红阈值（没自定义时就是熔点） */
+    public double effectiveCritTemp() {
+        if (this.critTemp > 0.0D) {
+            return this.critTemp;
+        }
+        return this.data.meltingPoint > 0 ? this.data.meltingPoint : 0.0D;
+    }
+
+    /**
+     * 设置温度报警阈值（摄氏度）。{@code <= 0} = 恢复"按熔点比例"。
+     *
+     * <p>校验放在服务端：黄必须严格小于红，否则"到黄就同时到红"，四级变两级。
+     * 玩家填错时不静默接受 —— 返回 false 让界面提示，别让他以为存上了。</p>
+     */
+    public boolean setTempThresholds(double warn, double crit) {
+        if (warn < 0.0D || crit < 0.0D || warn > MAX_TEMP_THRESHOLD || crit > MAX_TEMP_THRESHOLD) {
+            return false;
+        }
+        if (warn > 0.0D && crit > 0.0D && warn >= crit) {
+            return false;
+        }
+        this.warnTemp = warn;
+        this.critTemp = crit;
+        this.data.warnTemp = warn;
+        this.data.critTemp = crit;
+        this.forceSync = true;
+        this.markDirty();
+        return true;
+    }
+
+    /** 阈值上限（摄氏度）：比任何 DFC 熔点都高，纯粹防手滑输入天文数字 */
+    public static final double MAX_TEMP_THRESHOLD = 100000.0D;
 
     /**
      * 客户端用：把服务端广播过来的刷新率写进本地镜像。
@@ -296,6 +351,10 @@ public class TileDfcScreen extends TileEntity implements ITickable {
             }
         }
         this.data.copyFrom(src == null ? DfcSnapshot.empty() : src);
+        // 阈值是"这台屏"的配置，不是核心的属性：copyFrom 会把它们清成 0，这里补回来。
+        // 画布和报警灯都读这一份，所以必须每帧都带上。
+        this.data.warnTemp = this.warnTemp;
+        this.data.critTemp = this.critTemp;
 
         // 温度变化率：getter 里没有现成字段，用前后两帧折算
         this.data.tempDelta = ScreenLayout.temperatureRate(
@@ -550,6 +609,8 @@ public class TileDfcScreen extends TileEntity implements ITickable {
         this.intervalTicks = c.hasKey("RefreshMs")
                 ? Math.max(1, c.getInteger("RefreshMs") / 50)
                 : Math.max(1, defaultRefreshMs() / 50);
+        this.warnTemp = c.getDouble("WarnTemp");
+        this.critTemp = c.getDouble("CritTemp");
         this.forceSync = true;
     }
 
@@ -562,6 +623,12 @@ public class TileDfcScreen extends TileEntity implements ITickable {
         writePos(c, "Core", this.corePos);
         c.setInteger("RunTicks", this.runTicks);
         c.setInteger("RefreshMs", this.intervalTicks * 50);
+        if (this.warnTemp > 0.0D) {
+            c.setDouble("WarnTemp", this.warnTemp);
+        }
+        if (this.critTemp > 0.0D) {
+            c.setDouble("CritTemp", this.critTemp);
+        }
         return c;
     }
 

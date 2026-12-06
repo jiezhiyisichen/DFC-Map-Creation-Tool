@@ -51,6 +51,18 @@ public final class DfcSnapshot {
      */
     public double tempDelta;
 
+    /**
+     * 温度报警阈值（摄氏度，0 = 未自定义，按熔点比例算）。
+     *
+     * <p>玩家用调试棒在显示器上设的"多少度变黄 / 多少度变红"。存进快照而不是只存在
+     * 方块实体上，是因为<b>画屏幕的人和判报警的人是两拨</b>：画布在客户端用快照画画，
+     * 报警灯读的是服务端的同一份快照 —— 两处必须拿同一对阈值，
+     * 否则会出现"屏幕已经变黄了，警示灯还绿着"。</p>
+     */
+    public double warnTemp;
+    /** 温度"危急"阈值（摄氏度，0 = 按熔点） */
+    public double critTemp;
+
     // ==================== 能量 ====================
     //
     // 【单位：全部都是"原始值"，×1000 才是 SPK】这几个 getter 返回的都不是 HE。
@@ -223,6 +235,8 @@ public final class DfcSnapshot {
         this.failsafe = o.failsafe;
         this.stabilization = o.stabilization;
         this.tempDelta = o.tempDelta;
+        this.warnTemp = o.warnTemp;
+        this.critTemp = o.critTemp;
         this.containedEnergy = o.containedEnergy;
         this.maxEnergy = o.maxEnergy;
         this.gainedEnergy = o.gainedEnergy;
@@ -292,6 +306,8 @@ public final class DfcSnapshot {
         buf.writeDouble(failsafe);
         buf.writeDouble(stabilization);
         buf.writeDouble(tempDelta);
+        buf.writeDouble(warnTemp);
+        buf.writeDouble(critTemp);
         buf.writeDouble(containedEnergy);
         buf.writeDouble(maxEnergy);
         buf.writeDouble(gainedEnergy);
@@ -379,6 +395,8 @@ public final class DfcSnapshot {
         this.failsafe = buf.readDouble();
         this.stabilization = buf.readDouble();
         this.tempDelta = buf.readDouble();
+        this.warnTemp = buf.readDouble();
+        this.critTemp = buf.readDouble();
         this.containedEnergy = buf.readDouble();
         this.maxEnergy = buf.readDouble();
         this.gainedEnergy = buf.readDouble();
@@ -465,6 +483,8 @@ public final class DfcSnapshot {
         h = mixD(h, this.failsafe);
         h = mixD(h, this.stabilization);
         h = mixD(h, this.tempDelta);
+        h = mixD(h, this.warnTemp);
+        h = mixD(h, this.critTemp);
         h = mixD(h, this.containedEnergy);
         h = mixD(h, this.maxEnergy);
         h = mixD(h, this.gainedEnergy);

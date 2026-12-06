@@ -16,11 +16,11 @@ import com.jiezhimod.dfc.ScreenLayout;
  *
  * <h3>四级与配色</h3>
  * <table>
- *   <tr><th>等级</th><th>颜色</th><th>典型触发</th><th>转速</th></tr>
- *   <tr><td>0 正常</td><td>（熄灭）</td><td>—</td><td>0</td></tr>
- *   <tr><td>1 警告</td><td>黄</td><td>温度超过熔点 85%、透镜耐久低、稳定度偏低</td><td>10</td></tr>
- *   <tr><td>2 危急</td><td>橙</td><td>达到熔点、冷凝胶不足</td><td>30</td></tr>
- *   <tr><td>3 熔毁</td><td>红</td><td>进入熔毁 / 引爆器已启动 / 堆芯已熔毁 / 透镜将断</td><td>90</td></tr>
+ *   <tr><th>等级</th><th>颜色</th><th>典型触发</th></tr>
+ *   <tr><td>0 正常</td><td>（熄灭）</td><td>—</td></tr>
+ *   <tr><td>1 警告</td><td>黄</td><td>温度到"黄"阈值（默认熔点 85%）、透镜耐久低、稳定度偏低</td></tr>
+ *   <tr><td>2 危急</td><td>橙</td><td>温度到"红"阈值（默认熔点 100%）、冷凝胶不足</td></tr>
+ *   <tr><td>3 熔毁</td><td>红</td><td>核心开始崩溃（坍缩度 &gt; 0）/ 引爆器已启动 / 堆芯已熔毁 / 透镜将断</td></tr>
  * </table>
  *
  * <p>同级冲突时**按检查顺序取先出现的**（越靠前越"根因"）：熔毁 &gt; 引爆 &gt; 进入临界
@@ -42,11 +42,18 @@ public final class AlertRules {
     public static final int COLOR_HIGH = 0xFF8A00;
     public static final int COLOR_CRIT = 0xFF1A1A;
 
-    // ==================== 转速（rpm）：越严重转得越快 ====================
-    public static final int RPM_OK = 0;
-    public static final int RPM_WARN = 10;
-    public static final int RPM_HIGH = 30;
-    public static final int RPM_CRIT = 90;
+    // ==================== 转速（rpm） ====================
+    //
+    // ★ v5.8.6 定案：**联动不改转速**，任何等级都用"默认转速"。
+    //   以前是 0/10/30/90（越严重转得越快），但玩家明确要求"所有情况转速为默认" ——
+    //   转速是"这台灯装在哪、想让它多显眼"的现场选择，归开关控制器管；
+    //   报警只回答"现在什么颜色"。两者混在一起会出现"我一改开关转速，
+    //   温度一波动就被报警改回去"的诡异手感。
+    public static final int RPM_DEFAULT = 30;
+    public static final int RPM_OK = RPM_DEFAULT;
+    public static final int RPM_WARN = RPM_DEFAULT;
+    public static final int RPM_HIGH = RPM_DEFAULT;
+    public static final int RPM_CRIT = RPM_DEFAULT;
 
     private static final AlertSignal OK_SIGNAL = new AlertSignal(OK, "ok", "");
 
@@ -56,7 +63,7 @@ public final class AlertRules {
     // ==================== 对外 ====================
 
     /**
-     * 判定一份快照的告警等级。
+     * 判定一份快照的报警等级。
      *
      * <p>屏幕没连数据源（{@code !linked}）时不报警 —— 那只是"还没绑核心"，
      * 不是故障；否则刚放下的灯就会一直红着。</p>
@@ -75,16 +82,16 @@ public final class AlertRules {
         // 激光部件（SL 透镜 / OL 冷凝胶 / PL 电量）—— 取最严重的那一台
         best = worse(best, fromLasers(d));
 
-        // 温度：85% 熔点 = 黄，到熔点 = 橙
-        if (d.meltingPoint > 0) {
-            double ratio = d.temperature / (double) d.meltingPoint;
-            if (ratio >= 1.0D) {
-                best = worse(best, new AlertSignal(HIGH, "melt",
-                        DfcFormat.temperature(d.temperature)));
-            } else if (ratio >= 0.85D) {
-                best = worse(best, new AlertSignal(WARN, "hot",
-                        DfcFormat.temperature(d.temperature)));
-            }
+        // 温度：默认 85% 熔点 = 黄、到熔点 = 橙；玩家可在显示器上用调试棒改成绝对温度。
+        // ★ 判定必须与屏幕画面走**同一个** DfcFormat.heatLevel —— 否则调了阈值会出现
+        //   "屏幕黄了灯还绿着"，那正是本轮要修的联动不一致。
+        int heat = DfcFormat.heatLevel(d);
+        if (heat >= 2) {
+            best = worse(best, new AlertSignal(HIGH, "melt",
+                    DfcFormat.temperature(d.temperature)));
+        } else if (heat == 1) {
+            best = worse(best, new AlertSignal(WARN, "hot",
+                    DfcFormat.temperature(d.temperature)));
         }
 
         // 稳定度：只在"堆芯在线 + 确实有稳定器在攒"时判。
@@ -115,7 +122,7 @@ public final class AlertRules {
                 continue;
             }
             int lv = levelOfLaserWarn(lab.warn);
-            // 明细带上"哪个部件 + 什么问题"：聊天栏只说"激光部件告警"等于没说
+            // 明细带上"哪个部件 + 什么问题"：聊天栏只说"激光部件报警"等于没说
             String detail = (lab.warnHead.isEmpty() ? "" : lab.warnHead + " ")
                     + (lab.warnText.isEmpty() ? lab.label : lab.warnText);
             best = worse(best, new AlertSignal(lv, "laser", detail));
@@ -150,20 +157,12 @@ public final class AlertRules {
         }
     }
 
+    /** 等级 → 转速：任何等级都是同一个默认值（联动只管颜色） */
     public static int rpmFor(int level) {
-        switch (level) {
-            case CRIT:
-                return RPM_CRIT;
-            case HIGH:
-                return RPM_HIGH;
-            case WARN:
-                return RPM_WARN;
-            default:
-                return RPM_OK;
-        }
+        return RPM_DEFAULT;
     }
 
-    /** 正常时灯是灭的（真实警报器待机不亮），告警才点亮 */
+    /** 正常时灯是灭的（真实警报器待机不亮），报警才点亮 */
     public static boolean litFor(int level) {
         return level > OK;
     }

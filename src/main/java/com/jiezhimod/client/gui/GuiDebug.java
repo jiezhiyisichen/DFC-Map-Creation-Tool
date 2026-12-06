@@ -14,6 +14,7 @@ import com.jiezhimod.network.msg.MessageLabelConfig;
 import com.jiezhimod.client.util.GuiDraw;
 import com.jiezhimod.network.ModNetwork;
 import com.jiezhimod.network.msg.MessageDebugConfig;
+import com.jiezhimod.network.msg.MessageScreenTemp;
 import com.jiezhimod.network.msg.MessageKeypadConfig;
 import net.minecraft.block.Block;
 import net.minecraft.client.gui.GuiButton;
@@ -60,6 +61,11 @@ public class GuiDebug extends GuiContainer {
     private static final int ID_SAVE = 102;
     private static final int ID_LABEL_RESET = 103;
     private static final int ID_LABEL_REFRESH = 104;
+    /** 温度报警阈值：应用 / 恢复"按熔点比例" */
+    private static final int ID_TEMP_APPLY = 105;
+    private static final int ID_TEMP_DEFAULT = 106;
+    /** 显示器那半页（含刷新率 + 温度阈值）高度 */
+    private static final int H_SCREEN = 200;
     /** 标注屏那半页的面板尺寸（七行 + 页脚） */
     private static final int W_LABEL = 250;
     private static final int H_LABEL = 206;
@@ -85,6 +91,10 @@ public class GuiDebug extends GuiContainer {
     /** 界面上暂存的模式：点「保存」才生效，中途切换不影响世界里的密码 */
     private int editMode;
 
+    /** 温度报警阈值输入框（只有显示器才建）：黄 / 红，单位摄氏度，留空 = 按熔点比例 */
+    private GuiTextField warnTempField;
+    private GuiTextField critTempField;
+
     public GuiDebug(BlockPos pos, ContainerDebug container) {
         super(container);
         this.pos = pos;
@@ -102,6 +112,9 @@ public class GuiDebug extends GuiContainer {
         if (this.label != null) {
             this.xSize = W_LABEL;
             this.ySize = H_LABEL;
+        } else if (this.screen != null) {
+            // 刷新率之外还要放"温度报警阈值"两块输入 + 两个按钮，150 装不下
+            this.ySize = H_SCREEN;
         }
         this.editMode = this.keypad == null ? TileKeypad.MODE_RANDOM : this.keypad.getPasswordMode();
     }
@@ -165,7 +178,18 @@ public class GuiDebug extends GuiContainer {
                         px + 14 + col * (BTN_W + 10), py + 50 + row * 20,
                         BTN_W, BTN_H, ""));
             }
+            // 温度报警阈值：两个输入框（黄 / 红）+ 应用 + 恢复默认
+            this.warnTempField = tempField(3, px + 30, py + 120, 54);
+            this.critTempField = tempField(4, px + 112, py + 120, 54);
+            this.buttonList.add(new GuiButton(ID_TEMP_APPLY, px + 172, py + 118, 64, 18,
+                    I18n.format("gui.jiezhimod.debug.temp.apply")));
+            this.buttonList.add(new GuiButton(ID_TEMP_DEFAULT, px + 172, py + 140, 64, 18,
+                    I18n.format("gui.jiezhimod.debug.temp.default")));
+            this.buttonList.add(new GuiButton(ID_CLOSE, px + W / 2 - 32, py + 178, 64, BTN_H,
+                    I18n.format("gui.jiezhimod.debug.close")));
+            fillTempFields();
             refreshButtons();
+            return;
         }
 
         this.buttonList.add(new GuiButton(ID_CLOSE, px + W / 2 - 32, py + 120, 64, BTN_H,
@@ -205,6 +229,35 @@ public class GuiDebug extends GuiContainer {
         }
     }
 
+    /** 阈值输入框：只收数字，最多 6 位（10 万度已经远超任何 DFC 熔点） */
+    private GuiTextField tempField(int id, int x, int y, int w) {
+        GuiTextField f = new GuiTextField(id, this.fontRenderer, x, y, w, 16);
+        f.setMaxStringLength(6);
+        f.setEnableBackgroundDrawing(true);
+        f.setTextColor(0xFFFFFF);
+        f.setDisabledTextColour(0x777777);
+        return f;
+    }
+
+    /** 用方块实体上（服务端同步过来的）现值填输入框；0 = 未自定义，留空 */
+    private void fillTempFields() {
+        if (this.screen == null || this.warnTempField == null) {
+            return;
+        }
+        DfcSnapshot d = this.screen.getData();
+        double w = d == null ? 0.0D : d.warnTemp;
+        double c = d == null ? 0.0D : d.critTemp;
+        this.warnTempField.setText(w > 0.0D ? trimNum(w) : "");
+        this.critTempField.setText(c > 0.0D ? trimNum(c) : "");
+    }
+
+    private static String trimNum(double v) {
+        if (Math.abs(v - Math.rint(v)) < 0.005D) {
+            return String.valueOf((long) Math.rint(v));
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
     private GuiButton findButton(int id) {
         for (Object o : this.buttonList) {
             GuiButton b = (GuiButton) o;
@@ -218,6 +271,8 @@ public class GuiDebug extends GuiContainer {
     @Override
     public void updateScreen() {
         super.updateScreen();
+        filterDigits(this.warnTempField);
+        filterDigits(this.critTempField);
         if (this.passField != null) {
             // 密码框只收数字：粘贴进来的其它字符就地剔掉（服务端还会再校验一次）
             String t = this.passField.getText();
@@ -235,10 +290,43 @@ public class GuiDebug extends GuiContainer {
         refreshButtons();
     }
 
+    /** 阈值框只收数字：粘贴进来的 "3000°C" 就地剔成 "3000" */
+    private static void filterDigits(GuiTextField f) {
+        if (f == null) {
+            return;
+        }
+        String t = f.getText();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < t.length() && sb.length() < 6; i++) {
+            char c = t.charAt(i);
+            if (c >= '0' && c <= '9') {
+                sb.append(c);
+            }
+        }
+        if (!sb.toString().equals(t)) {
+            f.setText(sb.toString());
+        }
+    }
+
     @Override
     protected void actionPerformed(GuiButton button) throws IOException {
         if (button.id == ID_CLOSE) {
             this.mc.displayGuiScreen(null);
+            return;
+        }
+        if (button.id == ID_TEMP_APPLY && this.screen != null) {
+            double w = parseTemp(this.warnTempField);
+            double c = parseTemp(this.critTempField);
+            ModNetwork.CHANNEL.sendToServer(new MessageScreenTemp(this.pos, w, c));
+            return;
+        }
+        if (button.id == ID_TEMP_DEFAULT && this.screen != null) {
+            // 传 0/0 = 恢复"熔点 85% / 100%"，输入框同时清空
+            if (this.warnTempField != null) {
+                this.warnTempField.setText("");
+                this.critTempField.setText("");
+            }
+            ModNetwork.CHANNEL.sendToServer(new MessageScreenTemp(this.pos, 0.0D, 0.0D));
             return;
         }
         if (button.id == ID_MODE) {
@@ -362,7 +450,55 @@ public class GuiDebug extends GuiContainer {
         if (rec != null) {
             String text = I18n.format("gui.jiezhimod.debug.recommend", rec[0],
                     I18n.format(RECOMMEND_KEY[rec[1]]));
-            this.fontRenderer.drawString(clip(text, W - 28), px + 14, py + 94, 0xFFD8B25A);
+            this.fontRenderer.drawString(clip(text, W - 28), px + 14, py + 90, 0xFFD8B25A);
+        }
+
+        drawTempSection(px, py);
+    }
+
+    /**
+     * 温度报警阈值那一段：黄 / 红两个输入框 + 「生效值」提示。
+     *
+     * 【为什么把"生效值"也画出来】玩家填了 0 或留空时，实际用的是"熔点 85% / 100%"，
+     * 但那个数要算才知道（3400 × 0.85 = 2890）。不写出来，玩家会以为阈值没生效。
+     */
+    private void drawTempSection(int px, int py) {
+        if (this.screen == null || this.warnTempField == null) {
+            return;
+        }
+        this.fontRenderer.drawString(I18n.format("gui.jiezhimod.debug.temp.title"),
+                px + 14, py + 104, 0xFF8FA0B0);
+        this.fontRenderer.drawString(I18n.format("gui.jiezhimod.debug.temp.warn"),
+                px + 14, py + 124, 0xFFD8B25A);
+        this.fontRenderer.drawString(I18n.format("gui.jiezhimod.debug.temp.crit"),
+                px + 96, py + 124, 0xFFFF8A6B);
+        this.fontRenderer.drawString("°C", px + 168, py + 124, 0xFF8FA0B0);
+
+        DfcSnapshot d = this.screen.getData();
+        double mp = d == null ? 0.0D : d.meltingPoint;
+        double w = d == null ? 0.0D : d.warnTemp;
+        double c = d == null ? 0.0D : d.critTemp;
+        double ew = w > 0.0D ? w : mp * 0.85D;
+        double ec = c > 0.0D ? c : mp;
+        String eff;
+        if (mp <= 0.0D && w <= 0.0D && c <= 0.0D) {
+            eff = I18n.format("gui.jiezhimod.debug.temp.nomp");
+        } else {
+            eff = I18n.format("gui.jiezhimod.debug.temp.effective",
+                    trimNum(ew), trimNum(ec), (w > 0.0D || c > 0.0D) ? "★" : "·");
+        }
+        this.fontRenderer.drawString(clip(eff, W - 28), px + 14, py + 164, 0xFF7FE3A0);
+    }
+
+    /** 读输入框：空 / 非法一律当 0（= 按熔点比例） */
+    private static double parseTemp(GuiTextField f) {
+        if (f == null || f.getText().trim().isEmpty()) {
+            return 0.0D;
+        }
+        try {
+            return Double.parseDouble(f.getText().trim());
+        } catch (NumberFormatException e) {
+            return 0.0D;
         }
     }
 
@@ -446,6 +582,12 @@ public class GuiDebug extends GuiContainer {
         if (this.passField != null) {
             this.passField.drawTextBox();
         }
+        if (this.warnTempField != null) {
+            this.warnTempField.drawTextBox();
+        }
+        if (this.critTempField != null) {
+            this.critTempField.drawTextBox();
+        }
     }
 
     @Override
@@ -454,6 +596,12 @@ public class GuiDebug extends GuiContainer {
             return;
         }
         if (this.passField != null && this.passField.textboxKeyTyped(typedChar, keyCode)) {
+            return;
+        }
+        if (this.warnTempField != null && this.warnTempField.textboxKeyTyped(typedChar, keyCode)) {
+            return;
+        }
+        if (this.critTempField != null && this.critTempField.textboxKeyTyped(typedChar, keyCode)) {
             return;
         }
         super.keyTyped(typedChar, keyCode);
@@ -467,6 +615,12 @@ public class GuiDebug extends GuiContainer {
         }
         if (this.passField != null) {
             this.passField.mouseClicked(mouseX, mouseY, mouseButton);
+        }
+        if (this.warnTempField != null) {
+            this.warnTempField.mouseClicked(mouseX, mouseY, mouseButton);
+        }
+        if (this.critTempField != null) {
+            this.critTempField.mouseClicked(mouseX, mouseY, mouseButton);
         }
     }
 

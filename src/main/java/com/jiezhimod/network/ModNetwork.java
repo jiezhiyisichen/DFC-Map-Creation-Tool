@@ -36,9 +36,15 @@ public class ModNetwork {
         // 调试界面的设置包（目前只有屏幕刷新率），客户端 -> 服务端
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageDebugConfig.Handler.class,
                 com.jiezhimod.network.msg.MessageDebugConfig.class, id++, Side.SERVER);
+        // 调试界面的温度报警阈值（黄 / 红，摄氏度），客户端 -> 服务端
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageScreenTemp.Handler.class,
+                com.jiezhimod.network.msg.MessageScreenTemp.class, id++, Side.SERVER);
         // 调试界面的密码盘设置包（密码模式 / 固定密码 / 便签文字），客户端 -> 服务端
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageKeypadConfig.Handler.class,
                 com.jiezhimod.network.msg.MessageKeypadConfig.class, id++, Side.SERVER);
+        // 警报灯开关控制器的转速设置包（0~120 rpm），客户端 -> 服务端
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmSwitch.Handler.class,
+                com.jiezhimod.network.msg.MessageAlarmSwitch.class, id++, Side.SERVER);
         // 高级红石中继器的延迟设置包（单位永远是 tick），客户端 -> 服务端
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageRepeaterDelay.Handler.class,
                 com.jiezhimod.network.msg.MessageRepeaterDelay.class, id++, Side.SERVER);
@@ -55,12 +61,12 @@ public class ModNetwork {
         // 灯圈控制台的整份状态回推，服务端 -> 客户端（配置 / 绑定 / 上次触发都要能回到界面）
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageRingConsoleSync.Handler.class,
                 com.jiezhimod.network.msg.MessageRingConsoleSync.class, id++, Side.CLIENT);
-        // 警示灯控制台（v4.5）：同一个包两个方向
-        //   CLIENT: 服务端推权威配置给客户端界面
-        //   SERVER: 客户端点一下就保存，服务端再推给所有绑定的灯
-        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmConsole.ClientHandler.class,
-                com.jiezhimod.network.msg.MessageAlarmConsole.class, id++, Side.CLIENT);
-        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmConsole.ServerHandler.class,
-                com.jiezhimod.network.msg.MessageAlarmConsole.class, id++, Side.SERVER);
+        // 警报灯颜色控制器（v5.8.1）：同一个包两个方向
+        //   CLIENT: 服务端推权威颜色给客户端界面
+        //   SERVER: 客户端点一下就保存，服务端再把颜色压给所有绑定的灯
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmColor.ClientHandler.class,
+                com.jiezhimod.network.msg.MessageAlarmColor.class, id++, Side.CLIENT);
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmColor.ServerHandler.class,
+                com.jiezhimod.network.msg.MessageAlarmColor.class, id++, Side.SERVER);
     }
 }

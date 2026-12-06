@@ -34,8 +34,10 @@ public class CommonProxy implements IGuiHandler {
     public static final int GUI_LASER_SCREEN = 5;
     /** 灯圈控制台的配置界面（右键方块打开，v4.4） */
     public static final int GUI_RING_CONSOLE = 6;
-    /** 警示灯控制台的配置界面（右键方块打开，v4.5） */
-    public static final int GUI_ALARM_CONSOLE = 7;
+    /** 警报灯颜色控制器的配置界面（右键方块打开，v5.8.1） */
+    public static final int GUI_ALARM_COLOR = 7;
+    /** 警报灯开关控制器的转速界面（右键方块打开，v5.8.5） */
+    public static final int GUI_ALARM_SWITCH = 8;
 
     public void preInit() {
         // 服务端/通用侧无需注册客户端渲染事件
@@ -74,12 +76,21 @@ public class CommonProxy implements IGuiHandler {
             }
             return null;
         }
-        if (id == GUI_ALARM_CONSOLE) {
-            // 纯配置界面（颜色 / 转速），没有物品槽；但服务端必须给出容器，否则开不出界面
+        if (id == GUI_ALARM_COLOR) {
+            // 纯配置界面（颜色），没有物品槽；但服务端必须给出容器，否则开不出界面
             TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
-            if (te instanceof com.jiezhimod.block.TileAlarmConsole) {
-                return new com.jiezhimod.block.ContainerAlarmConsole(
-                        player.inventory, (com.jiezhimod.block.TileAlarmConsole) te);
+            if (te instanceof com.jiezhimod.block.TileAlarmColor) {
+                return new com.jiezhimod.block.ContainerAlarmColor(
+                        player.inventory, (com.jiezhimod.block.TileAlarmColor) te);
+            }
+            return null;
+        }
+        if (id == GUI_ALARM_SWITCH) {
+            // 纯配置界面（转速），没有物品槽；服务端也要给出容器，否则开不出界面
+            TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
+            if (te instanceof com.jiezhimod.block.TileAlarmSwitch) {
+                return new com.jiezhimod.block.ContainerAlarmSwitch(
+                        player.inventory, (com.jiezhimod.block.TileAlarmSwitch) te);
             }
             return null;
         }

@@ -180,7 +180,7 @@ def main():
         assert "部件监视器" in desc, "description does not explain the component page"
         assert "自定义显示屏" in desc, "description does not explain the custom display page"
         assert "曲线显示器" in desc, "description does not explain the graph page"
-        assert "崩溃告警" in desc, "description does not document the collapse alert"
+        assert "崩溃报警" in desc, "description does not document the collapse alert"
         assert "离线" in desc, "description does not document the offline state"
         print("      mcmod.info JSON OK (%d char description)" % len(desc))
     except Exception as e:
@@ -413,6 +413,7 @@ def main():
         "item.dfc_remote.name",
         "itemGroup.jiezhimod",
         "itemGroup.jiezhimod_redstone",
+        "itemGroup.jiezhimod_block",
         "tile.advanced_repeater.name",
         "gui.jiezhimod.repeater.title",
         "gui.jiezhimod.repeater.unit.tick",
@@ -802,7 +803,7 @@ def main():
     # ---- 旋转警示灯（v4.5）----
     _al = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmLight.java"))
     _alt = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
-    _alc = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmConsole.java"))
+    _alc = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmControl.java"))
     _alr = _strip_java_comments(_src("com/jiezhimod/client/render/RenderAlarmLight.java"))
 
     # 世界里必须 INVISIBLE：留 cube 占位的话，方块边界会把圆罩和光锥一起罩住
@@ -820,11 +821,32 @@ def main():
         print("      TileAlarmLight: 改配置必须 broadcastState()（自己发 SPacketUpdateTileEntity）——"
               " notifyBlockUpdate 只带方块状态、不带 TE 的 NBT，客户端颜色永远不会变")
         return 1
-    # 控制台：两个 TE 入口都要写（祖先覆写了 createTileEntity 的整类坑）
+    # 控制器基类：两个 TE 入口都要写（祖先覆写了 createTileEntity 的整类坑）
     if "createTileEntity" not in _alc or "createNewTileEntity" not in _alc:
-        print("      BlockAlarmConsole: createTileEntity 与 createNewTileEntity 必须都覆写 ——"
+        print("      BlockAlarmControl: createTileEntity 与 createNewTileEntity 必须都覆写 ——"
               " 1.12.2 实际调前者，只写后者会静默失效（docs/踩坑记录 #17）")
         return 1
+    if "BlockAlarmControl" not in _strip_java_comments(
+            _src("com/jiezhimod/block/BlockAlarmSwitch.java")):
+        print("      BlockAlarmSwitch: 必须继承 BlockAlarmControl（否则 createTileEntity 那一套会漏）")
+        return 1
+    if "BlockAlarmControl" not in _strip_java_comments(
+            _src("com/jiezhimod/block/BlockAlarmColor.java")):
+        print("      BlockAlarmColor: 必须继承 BlockAlarmControl（否则 createTileEntity 那一套会漏）")
+        return 1
+
+    # ---- 创造模式页签（v5.8.2）----
+    # 装置类方块要单开一页「jiezhimod方块」。这条容易"看起来没事"：
+    # 漏设一个 ItemBlock 的 tab，它就静静躺在「jiezhimod物品」页里，谁也不会发现。
+    _mb = _strip_java_comments(_src("com/jiezhimod/block/ModBlocks.java"))
+    if "TAB_BLOCK" not in _mb or '"jiezhimod_block"' not in _mb:
+        print("      ModBlocks: 缺少 TAB_BLOCK（创造模式「jiezhimod方块」页）")
+        return 1
+    for _it in ("ITEM_KEYPAD", "ITEM_PASSWORD_CONSOLE", "ITEM_LIGHT_RING", "ITEM_RING_CONSOLE",
+                "ITEM_ALARM_LIGHT", "ITEM_ALARM_SWITCH", "ITEM_ALARM_COLOR"):
+        if _it + ".setCreativeTab(TAB_BLOCK)" not in _mb:
+            print("      ModBlocks: %s 没设到 TAB_BLOCK —— 它会继续留在「jiezhimod物品」页" % _it)
+            return 1
     # TESR 必须注册，且不许漏 disableCull（圆罩要双面）
     if "RenderAlarmLight" not in _cp:
         print("      ClientProxy: 没有绑定 RenderAlarmLight（方块是 INVISIBLE，不绑就等于空气）")
@@ -1095,6 +1117,47 @@ def main():
             print("      blockstates/alarm_light.json: variant key 顺序不是字母序：%s" % _k)
             return 1
 
+    # 两台控制器的资源必须齐（缺 blockstate / 模型 = 紫黑棋盘格，缺贴图 = 纯黑方块）
+    # ★ v5.8.6 起多一套"_on"（红石激活后换外观），缺了就是"通电了但看着没通电"。
+    for _n in ("alarm_switch", "alarm_color"):
+        for _rel in (os.path.join("blockstates", _n + ".json"),
+                     os.path.join("models", "block", _n + ".json"),
+                     os.path.join("models", "item", _n + ".json"),
+                     os.path.join("textures", "blocks", _n + ".png"),
+                     os.path.join("models", "block", _n + "_on.json"),
+                     os.path.join("textures", "blocks", _n + "_on.png")):
+            _p = os.path.join(ROOT, "src", "main", "resources", "assets", "jiezhimod", _rel)
+            if not os.path.isfile(_p):
+                print("      缺少资源 %s（%s）—— 方块进游戏会是紫黑格或纯黑" % (_rel, _n))
+                return 1
+        _bs_p = os.path.join(ROOT, "src", "main", "resources", "assets", "jiezhimod",
+                             "blockstates", _n + ".json")
+        _bs = json.load(io.open(_bs_p, encoding="utf-8"))["variants"]
+        if "active=false" not in _bs or "active=true" not in _bs:
+            print("      blockstates/%s.json: 必须有 active=false / active=true 两个变体 —— "
+                  "否则红石激活时外观不会变（或缺变体 = 紫黑棋盘格）" % _n)
+            return 1
+    # 激活外观：方块状态属性 + 方块实体写状态 + 那条"别重建 TE"的覆写
+    _bac = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmControl.java"))
+    if "PropertyBool ACTIVE" not in _bac or "getLightValue" not in _bac:
+        print("      BlockAlarmControl: 必须有 ACTIVE 方块属性 + 激活时发光")
+        return 1
+    for _tn in ("TileAlarmSwitch", "TileAlarmColor"):
+        _t = _strip_java_comments(_src("com/jiezhimod/block/%s.java" % _tn))
+        if "setActive(" not in _t:
+            print("      %s: 红石边沿必须调 setActive(...)，否则方块外观永远不亮" % _tn)
+            return 1
+
+    # 旧控制台的资源必须真的删干净（留着会变成永远加载不到的孤儿文件）
+    for _rel in (os.path.join("blockstates", "alarm_console.json"),
+                 os.path.join("models", "block", "alarm_console.json"),
+                 os.path.join("models", "item", "alarm_console.json")):
+        _p = os.path.join(ROOT, "src", "main", "resources", "assets", "jiezhimod", _rel)
+        if os.path.isfile(_p):
+            print("      %s 还在 —— v5.6.4 已把「警示灯控制台」拆成开关/颜色两台，"
+                  "旧资源应删除" % _rel)
+            return 1
+
     # ---- 警示灯 ← 显示屏 告警联动（v4.5）----
     # 这条链断了不会有任何报错：灯照常亮、照常转，只是永远一个颜色。
     _rules_p = os.path.join(ROOT, "src", "main", "java", "com", "jiezhimod",
@@ -1121,15 +1184,44 @@ def main():
         print("      TileAlarmLight: 必须从绑定的 TileDfcScreen 取 getData() 并交给"
               " AlertRules.evaluate 判定")
         return 1
-    if "applyConsoleConfig" not in _alt:
-        print("      TileAlarmLight: 必须有 applyConsoleConfig —— 联动中的灯要忽略控制台推送，"
-              " 否则告警色刚亮就被刷回统一色")
+    # ---- 颜色层栈（v5.6.4）：可叠加 / 可回退的核心 ----
+    for _tok, _why in (
+            ("pushColorLayer", "颜色控制器通电要压一层颜色"),
+            ("popColorLayer", "断电要弹掉自己那一层（否则那层颜色永远关不掉）"),
+            ("updateColorLayer", "GUI 改色要同步到已经压上去的层"),
+            ("effectiveColor", "画出去的颜色必须取栈顶，不能直接用 baseColor"),
+            ("ABaseColor", "基础色必须持久化，否则重进世界后关掉控制器颜色就错"),
+    ):
+        if _tok not in _alt:
+            print("      TileAlarmLight: 缺少 %s —— %s" % (_tok, _why))
+            return 1
+    if "this.cfg.color = next.color" in _alt:
+        print("      TileAlarmLight.applyConfig: 不许直接写 cfg.color ——"
+              " 那会绕过颜色层栈，控制器一断电颜色就找不回来")
         return 1
-    _alct = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmConsole.java"))
-    if "applyConsoleConfig" not in _alct:
-        print("      TileAlarmConsole: 推配置必须走 applyConsoleConfig（不是 applyConfig）"
-              " —— 这里读的是 TileAlarmConsole（方块类里没有这个方法）")
+    if "applySwitch" not in _alt:
+        print("      TileAlarmLight: 必须有 applySwitch（开关控制器专用，不受 isAuto 限制）")
         return 1
+
+    # ---- 两台控制器（v5.6.4）----
+    _alsw = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmSwitch.java"))
+    _alc2 = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmColor.java"))
+    if "applySwitch" not in _alsw or "isBlockIndirectlyGettingPowered" not in _alsw:
+        print("      TileAlarmSwitch: 必须按红石电平边沿调 TileAlarmLight.applySwitch")
+        return 1
+    if "pushColorLayer" not in _alc2 or "popColorLayer" not in _alc2:
+        print("      TileAlarmColor: 红石上升沿压栈、下降沿弹栈（可叠加就靠这一对）")
+        return 1
+    if "updateColorLayer" not in _alc2:
+        print("      TileAlarmColor.setColor: 改色必须同步到已绑定的灯 ——"
+              " 灯灭着也要把设定色记下来")
+        return 1
+    _blk_sw = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmSwitch.java"))
+    _blk_cl = _strip_java_comments(_src("com/jiezhimod/block/BlockAlarmColor.java"))
+    for _bn, _bs in (("BlockAlarmSwitch", _blk_sw), ("BlockAlarmColor", _blk_cl)):
+        if "createNewTileEntity" not in _bs:
+            print("      %s: 必须实现 createNewTileEntity（BlockContainer 的入口）" % _bn)
+            return 1
 
     # 链接器：必须能记录"数据源"并把它绑到灯上
     _conn = _strip_java_comments(_src("com/jiezhimod/item/ItemAlarmConnector.java"))
@@ -1139,6 +1231,96 @@ def main():
     if "bindSource" not in _conn:
         print("      ItemAlarmConnector: 记录数据源之后必须调 TileAlarmLight.bindSource")
         return 1
+    # ★ 5.6.4 的 bug：手上记着数据源时蹲下右键警示灯只做联动、不记录，
+    #   于是控制器永远只能绑到"上一盏"灯上（玩家口中的"链接器只能加一个"）。
+    #   修法是联动之后照旧把灯记进列表。
+    # ★ 5.8.3 又发现单槽记录本身就只能留一盏（挑第二盏覆盖第一盏），
+    #   改成坐标列表 + 重复提醒。这两条都必须钉住。
+    _bs_at = _conn.find("bindSource(src);")
+    if _bs_at >= 0:
+        _wr_at = _conn.find("addRecord(stack, pos);", _bs_at)
+        if _wr_at < 0 or _wr_at - _bs_at > 900:
+            print("      ItemAlarmConnector: 联动之后必须照旧 addRecord(stack, pos) ——"
+                  " 否则有数据源时选灯会被吃掉，控制器只能绑到一个成员（5.6.4 修过）")
+            return 1
+    for _need, _why in (
+            ("readRecords", "记录必须是**列表**，不是单槽（5.8.3：一次只能记一盏）"),
+            ("NBTTagList", "灯列表要存成 NBTTagList，单条三个 int 装不下多盏"),
+            ("REC_DUP", "挑到重复的灯必须给提醒，不能静默覆盖"),
+            ("hasMember", "绑定时要能区分\"新增 / 已在表中\"，否则界面显示的数量对不上")):
+        if _need not in _conn and not (_need == "hasMember" and _need in _strip_java_comments(
+                _src("com/jiezhimod/block/TileAlarmControl.java"))):
+            print("      ItemAlarmConnector: 缺少 %s —— %s" % (_need, _why))
+            return 1
+    if "TileAlarmControl" not in _conn:
+        print("      ItemAlarmConnector: 绑定入口必须接受 TileAlarmControl（开关/颜色两种控制器），"
+              " 写死某一个具体类会让另一台永远绑不上")
+        return 1
+    # ★ 显示器是 4x3 多方块，只认"点到的这格有 TE"会导致戳旁边那 11 格就绑不上。
+    if "resolveScreen" not in _conn or "findController" not in _conn:
+        print("      ItemAlarmConnector: 记录数据源必须先 resolveScreen() 换算到显示器控制器 —— "
+              "多方块只有控制器那格有方块实体")
+        return 1
+    _al_light = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
+    if "findController" not in _al_light:
+        print("      TileAlarmLight.poll: 老存档记的是显示器非控制器格时，必须自己换算一次")
+        return 1
+    # ★ 温度等级只能有一个判定口：画布 / 告警灯共用 DfcFormat.heatLevel(快照)
+    _rules = _strip_java_comments(_src("com/jiezhimod/alarm/AlertRules.java"))
+    if "DfcFormat.heatLevel(d)" not in _rules:
+        print("      AlertRules: 温度等级必须走 DfcFormat.heatLevel(d) —— "
+              "否则玩家调了显示器阈值，屏幕变黄了灯还绿着")
+        return 1
+    # ★ 开关控制器的转速（v5.8.5）：以前它只改 on，灯"亮着不转"看起来像坏了
+    # ★ v5.8.6：「读档后无条件推一次」。旧写法只有"和存档值不同才推"，
+    #   于是存档里控制器是通电态、灯自己是 off 时，读档后灯永远不再被点亮
+    #   （实机表现："红石通着、转速设好了，灯却不转"）。
+    _sw_raw = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmSwitch.java"))
+    _first = _sw_raw.find("if (!this.redstoneSeen)")
+    if _first >= 0:
+        _seg = _sw_raw[_first:_first + 900]
+        if "this.apply(now);" not in _seg or "if (now != this.powered)" in _seg.split("return;")[0]:
+            print("      TileAlarmSwitch: 读档后的首次读数必须**无条件** apply(now) ——"
+                  " 只在\"和存档值不同\"时推会让灯永远点不亮（5.8.6 实机）")
+            return 1
+
+    _lit = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
+    if "litByAlert" not in _lit or "boolean targetOn = lit ? true" not in _lit:
+        print("      TileAlarmLight.applyAlert: 必须记住\"这盏灯是不是报警点亮的\" ——"
+              " 否则报警等级回落到 0 时会把开关控制器点亮的灯一起关掉（表现：不转）")
+        return 1
+
+    _sw = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmSwitch.java"))
+    for _need, _why in (
+            ("RPM_CHOICES", "开关控制器必须有可选转速档位"),
+            ("setRpm", "转速要能改（界面 / 网络包都靠它）"),
+            ("AlarmRpm", "转速要落盘，读档后不能跳回默认"),
+            ("applySwitch(on, this.rpm)", "推开关时必须**连着转速一起**推，否则灯还按上一手的转速转")):
+        if _need.replace("(on, this.rpm)", "(on, this.rpm)") not in _sw:
+            print("      TileAlarmSwitch: 缺少 %s —— %s" % (_need, _why))
+            return 1
+    _light_src = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
+    if "public void applySwitch(boolean on, int rpm)" not in _light_src:
+        print("      TileAlarmLight: 必须有 applySwitch(boolean, int) 重载")
+        return 1
+    _net = _strip_java_comments(_src("com/jiezhimod/network/ModNetwork.java"))
+    if "MessageAlarmSwitch" not in _net:
+        print("      ModNetwork: MessageAlarmSwitch 没注册，界面点转速不会生效")
+        return 1
+    _cp = _strip_java_comments(_src("com/jiezhimod/proxy/CommonProxy.java"))
+    _clp = _strip_java_comments(_src("com/jiezhimod/proxy/ClientProxy.java"))
+    if "GUI_ALARM_SWITCH" not in _cp or "GUI_ALARM_SWITCH" not in _clp:
+        print("      GUI_ALARM_SWITCH 必须在 CommonProxy 与 ClientProxy 两侧都分发")
+        return 1
+
+    _screen = _strip_java_comments(_src("com/jiezhimod/block/TileDfcScreen.java"))
+    for _need, _why in (
+            ("setTempThresholds", "调试棒改温度阈值必须有服务端校验入口"),
+            ("this.data.warnTemp = this.warnTemp", "阈值必须每帧写进快照，否则画布/告警灯拿不到"),
+            ("WarnTemp", "阈值要落盘，区块重载后不能丢")):
+        if _need not in _screen:
+            print("      TileDfcScreen: 缺少 %s —— %s" % (_need, _why))
+            return 1
 
     # 告警文案：中英语言文件必须一一对应，否则玩家看到的是原始 key
     _zh = io.open(os.path.join(ROOT, "src", "main", "resources", "assets", "jiezhimod",
@@ -1477,6 +1659,15 @@ def main():
             return 1
     if "glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, w, h" not in canvas_src:
         print("      ScreenCanvas.uploadIfDirty: 必须按脏矩形上传，而不是整屏")
+        return 1
+    # ★★★ 离线页是整屏替换：分区重画必须被 !offlineNow 挡住（5.8.4 实机）
+    #     否则温度一变就把在线页的温度卡片画回离线画面上 => "离线页没刷新完"。
+    if "&& !offlineNow)" not in canvas_src:
+        print("      ScreenCanvas: 分区重画的判定必须带 `&& !offlineNow` —— "
+              "离线页是整屏替换，分区重画会在离线画面上盖出在线残块（5.8.4 的实机 bug）")
+        return 1
+    if "if (d != null && ScreenLayout.offline(d)) {\n            return;" not in canvas_src:
+        print("      ScreenCanvas.repaintCoreRegions: 进入前必须挡掉离线态（兜底）")
         return 1
 
     # ---- ★★★ 纹理上传缓冲：int 视图只建一次（5.6.1 实机 BufferOverflowException）----

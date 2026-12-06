@@ -103,7 +103,7 @@ public final class ScreenCanvas {
      * 曲线页的两条线各一个色：温度暖橙、发电量青。
      *
      * 【为什么不用状态色（绿/黄/红）】这两条线画的是"历史形状"，
-     * 已经持续了几十秒 —— 用告警色会让"十分钟前曾经过热"和"现在正在过热"
+     * 已经持续了几十秒 —— 用报警色会让"十分钟前曾经过热"和"现在正在过热"
      * 长得一模一样。要表达当前状态，标题行的实时数值会变红/变黄。
      * 面积填充取同色的极低透明度，只用来把曲线下方的区域压暗一点，
      * 让两条曲线隔着网格也能分清谁在上。
@@ -119,9 +119,9 @@ public final class ScreenCanvas {
     /** 量程被抬高时，顶栏那个刻度值改成这个色（提醒"现在是自动放宽过的"） */
     private static final int AXIS_TXT_HI = 0xFFC79A4A;
 
-    // ==================== 崩溃告警配色 ====================
+    // ==================== 崩溃报警配色 ====================
     /**
-     * 核心一开始崩溃（{@code collapsing > 0}），整块屏立刻切进"告警主题"：
+     * 核心一开始崩溃（{@code collapsing > 0}），整块屏立刻切进"报警主题"：
      * 面板边框/分隔线转暗红、顶栏底色变深红、四边加一圈闪烁的红色描边，
      * 并且顶部中央闪一个 "!!"。中栏那个核心圆盘则**立刻变黄**。
      *
@@ -133,7 +133,7 @@ public final class ScreenCanvas {
     private static final int ALERT_BG = 0xFF2A0B0B;
     private static final int ALERT_TXT = 0xFFFF8A8A;
 
-    // 熔毁报错页单独一套更"坏"的红：整屏底色比告警态更暗（屏幕像是烧了），
+    // 熔毁报错页单独一套更"坏"的红：整屏底色比报警态更暗（屏幕像是烧了），
     // 顶部故障条比底色亮一档当作分隔，正文用中间调、故障码用纯 CRIT。
     private static final int FAULT_BG = 0xFF1A0606;
     private static final int FAULT_BAR = 0xFF40100F;
@@ -249,11 +249,11 @@ public final class ScreenCanvas {
     /** 强制重传保险：资源包重载会清掉 GL 纹理内容，隔一阵补一次 */
     private long lastUploadMs;
 
-    /** 当前帧是否处于"核心崩溃告警"状态（由 {@link #drawMain} 设置） */
+    /** 当前帧是否处于"核心崩溃报警"状态（由 {@link #drawMain} 设置） */
     private boolean alert;
-    /** 本帧面板结构线（边框/分隔线）的颜色：正常 LINE、告警 ALERT_LINE */
+    /** 本帧面板结构线（边框/分隔线）的颜色：正常 LINE、报警 ALERT_LINE */
     private int themeLine = LINE;
-    /** 本帧区块标题的颜色：正常暗灰、告警淡红 */
+    /** 本帧区块标题的颜色：正常暗灰、报警淡红 */
     private int themeTitle = TXT_DIM;
     /** 本帧的时间相位（开机态 = sinceOnMs）。闪烁动画一律用它，保证同一时刻可复现 */
     private long framePhaseMs;
@@ -394,7 +394,7 @@ public final class ScreenCanvas {
                 || (powered && ScreenLayout.phaseAt(sinceOnMs) != ScreenLayout.PHASE_MAIN)
                 || page == PAGE_GRAPH;
         if (!animation && this.alert) {
-            animation = true;   // 告警闪烁按当前帧相位走，必须跟着刷
+            animation = true;   // 报警闪烁按当前帧相位走，必须跟着刷
         }
         if (!animation && !pixelDirty && fp == lastDataFp && efp == lastEventFp
                 && page == lastPageFp && curStage == lastPhase) {
@@ -410,7 +410,12 @@ public final class ScreenCanvas {
                 && page == PAGE_CORE && lastPageFp == PAGE_CORE
                 && lastDataFp != Long.MIN_VALUE
                 && curStage == lastPhase && lastPhase == ScreenLayout.PHASE_MAIN
-                && offlineNow == lastOffline && alertNow == lastAlert) {
+                && offlineNow == lastOffline && alertNow == lastAlert
+                // ★★★ 离线页是**整屏替换**（header + 大字 + 三行摘要），
+                //   不属于"哪块数据变了就重画哪块"的任何一格。只要有离线标志就不能分区重画：
+                //   否则温度一变就会把在线页的温度卡片盖回离线画面上（5.8.3 实机：
+                //   离线页上叠着温度 / 能量 / 运行时长三块旧内容，也就是"没刷新完"）。
+                && !offlineNow) {
             mask = dirtyCoreRegions(data, events);
             if (mask != 0) {
                 full = false;   // 只有核心页能安全地分区重画，其它页一律整屏
@@ -449,7 +454,7 @@ public final class ScreenCanvas {
             }
         }
 
-        // 主题色每帧复位：只有主界面（且在崩溃）才会把它改成告警红
+        // 主题色每帧复位：只有主界面（且在崩溃）才会把它改成报警红
         if (!full) {
             // 只重画变了的分区：清掉那几块 → 调对应的绘制函数 → 扫描线也只补那几块
             repaintCoreRegions(data, events, mask);
@@ -467,7 +472,7 @@ public final class ScreenCanvas {
         } else if (faultElapsedMs >= 0L && !bigBanner) {
             // 【只有大弹窗才让开报错页】正在数秒时整屏切到 301，反而看不出还剩多久；
             // 但"熔毁进行中"那条顶部小条**不能**把 301 顶掉 —— 301 本来就是
-            // "与核心失去连接"的正式告警页，坍缩期恰恰是最该看到它的时候。
+            // "与核心失去连接"的正式报警页，坍缩期恰恰是最该看到它的时候。
             // 小条画在 301 之上（见下面的 drawOverlay），两者叠加正好。
             drawFault(faultElapsedMs);
         } else {
@@ -640,6 +645,11 @@ public final class ScreenCanvas {
      * 全屏重复画会让没变的区域越叠越暗。
      */
     private void repaintCoreRegions(DfcSnapshot d, List<String> events, int mask) {
+        // 兜底：离线页整屏替换，分区里那六块画的全是"在线页"的内容，
+        // 漏到这里就会在离线画面上盖出半套在线内容（残影）。调用方已经拦过一次，这里再拦一次。
+        if (d != null && ScreenLayout.offline(d)) {
+            return;
+        }
         this.alert = ScreenLayout.alertActive(d);
         this.themeLine = this.alert ? ALERT_LINE : LINE;
         this.themeTitle = this.alert ? ALERT_TXT : TXT_DIM;
@@ -1136,7 +1146,7 @@ public final class ScreenCanvas {
     // ==================== 画面：主界面 ====================
 
     private void drawMain(DfcSnapshot d, List<String> events) {
-        // 【核心开始崩溃 = 整块屏进入告警态】
+        // 【核心开始崩溃 = 整块屏进入报警态】
         // collapsing 是 0~1 的熔毁进度（作者代码 clamp(1 - explosionIn/120, 0, 1)），
         // 只要它一离开 0 就说明"已经在崩了"，此刻立刻：中栏核心变黄 + 面板转红 + 顶上闪 "!!"。
         // 判定本身走 ScreenLayout.alertActive()，好让离线自测能钉住"未连接 / 未到工作温度不许报警"。
@@ -1171,7 +1181,7 @@ public final class ScreenCanvas {
      * 只给三样"判断为什么离线"必需的信息 —— 温度（离 100°C 还有多远）、
      * 稳定度、运行时长（温度归零后已清零），外加一句门槛提示。
      * 稳定度这里显示的就是 0，但**不是"危急"**（需求原话："0 度时稳定度为 0 时不显示危急"），
-     * 所以这一页一律用中性灰，不出现任何红色告警元素。
+     * 所以这一页一律用中性灰，不出现任何红色报警元素。
      */
     private void drawOffline(DfcSnapshot d) {
         textCenter("离线", 92, WARN, fCjkBold(30));
@@ -1249,9 +1259,9 @@ public final class ScreenCanvas {
     /**
      * 顶栏正中的闪烁 "!!"。
      *
-     * 屏幕吊在天花板上，玩家常常是"一抬头扫一眼"，所以告警需要一个
+     * 屏幕吊在天花板上，玩家常常是"一抬头扫一眼"，所以报警需要一个
      * **不依赖读数字**的信号：会闪的感叹号。亮/灭各 {@link #BLINK_MS}/2，
-     * 用墙钟而不是开机时间轴 —— 告警和"开机多久"无关，任何时候都该在闪。
+     * 用墙钟而不是开机时间轴 —— 报警和"开机多久"无关，任何时候都该在闪。
      * 底色垫一块深红，保证在浅色内容上也看得见。
      */
     private void drawAlertMark() {
@@ -1265,7 +1275,7 @@ public final class ScreenCanvas {
         int tw = textWidthLog("!!", f);
         rect(cx - tw / 2 - 5, 2, tw + 10, HEADER_H - 4, 0xFF5A0F0F);
         text("!!", cx - tw / 2, 15, 0xFFFFD2D2, f);
-        // 整屏再套一圈闪烁红边：从两三层楼外也能一眼看出"这台在告警"
+        // 整屏再套一圈闪烁红边：从两三层楼外也能一眼看出"这台在报警"
         glowFrame(LW, LH, 0xFFB32222);
     }
 
@@ -1292,7 +1302,8 @@ public final class ScreenCanvas {
         String rate = DfcFormat.rate(d.tempDelta);
         textRight(rate, x + w - 4, y + 14, d.tempDelta > 0.001D ? WARN : CYAN, fMono(9));
 
-        int level = DfcFormat.heatLevel(d.temperature, d.meltingPoint);
+        // 阈值可被调试棒改（d.warnTemp / d.critTemp），走同一口子
+        int level = DfcFormat.heatLevel(d);
         int color = level == 2 ? CRIT : (level == 1 ? WARN : OK);
         String t = DfcFormat.temperature(d.temperature);
         text(t, x + 4, y + 38, color, fitMono(t, w - 8, 21, 12, true));
@@ -1454,7 +1465,7 @@ public final class ScreenCanvas {
 
         // ---- 底行：崩溃程度（这块表盘的主读数） ----
         // 颜色直接用上面那个 color（它已经把 alertLevel 算进去了），
-        // 不要再单独按 collapseLevel 取一次 —— 否则告警态下会出现"环是红的、数是黄的"，
+        // 不要再单独按 collapseLevel 取一次 —— 否则报警态下会出现"环是红的、数是黄的"，
         // 同一个量两套档位。
         // 标签只能写"崩溃"两个字：中栏只有 70px，"崩溃程度"四个汉字加一个 12 号读数就顶出去了。
         text("崩溃", x + 4, y + 76, themeTitle, fCjk(9));
@@ -1598,7 +1609,7 @@ public final class ScreenCanvas {
     private static final int CP_R_X = 168;
     private static final int CP_R_W = 84;
 
-    /** 部件页没有崩溃告警（那是核心页的职责），主题色一律恢复正常 */
+    /** 部件页没有崩溃报警（那是核心页的职责），主题色一律恢复正常 */
     private void drawComponents(DfcSnapshot d) {
         this.alert = false;
         this.themeLine = LINE;
@@ -1821,7 +1832,7 @@ public final class ScreenCanvas {
     private static final int CROW_H = 20;
 
     private void drawCustom(DfcSnapshot d) {
-        // 自定义页不参与崩溃告警：它盯的是储罐和电池，跟堆芯坍缩没有关系。
+        // 自定义页不参与崩溃报警：它盯的是储罐和电池，跟堆芯坍缩没有关系。
         // 主题色复位成正常，免得从核心页切页过来时残留红色。
         this.alert = false;
         this.themeLine = LINE;
@@ -1915,7 +1926,7 @@ public final class ScreenCanvas {
      * 而且这个时刻必须是**本屏自己的开机时间轴** —— 读挂钟会让离屏导出的两帧永远一样。
      */
     private void drawGraph(DfcSnapshot d, long ms) {
-        // 曲线页不参与崩溃告警：它画的是历史形状，转成红色会和"过去的峰值"混起来。
+        // 曲线页不参与崩溃报警：它画的是历史形状，转成红色会和"过去的峰值"混起来。
         this.alert = false;
         this.themeLine = LINE;
         this.themeTitle = TXT_DIM;
@@ -2489,10 +2500,10 @@ public final class ScreenCanvas {
     //
     // 版面：2×2 四个格子。每格里左边一张小激光图（机身 + 管子 + 头部 + 电源箱），
     // 右边一行类型短名（SL1 / PL2 …）加五行「名称 ……… 数值」，每行下面一条数据条。
-    // 底部一条告警带：只有"该换透镜 / 冷凝胶不够"时才亮，多条按槽位顺序轮播。
+    // 底部一条报警带：只有"该换透镜 / 冷凝胶不够"时才亮，多条按槽位顺序轮播。
 
     private void drawLaser(DfcSnapshot d) {
-        // 激光页不参与堆芯坍缩告警：它看的是各自设备的体检结果
+        // 激光页不参与堆芯坍缩报警：它看的是各自设备的体检结果
         this.alert = false;
         this.themeLine = LINE;
         this.themeTitle = TXT_DIM;
@@ -2653,14 +2664,14 @@ public final class ScreenCanvas {
     }
 
     /**
-     * 底部告警带。
+     * 底部报警带。
      *
      * 【为什么要"轮播"】四台激光的同时报警是常态（比如整排都没冷凝胶了），
      * 一条带子写不下四条；按 2.5 秒轮换，玩家抬头扫一眼就能看出是哪几台。
      * 用本帧相位算，不读挂钟 —— 离线导出才能复现同一张图。
      */
     /**
-     * 激光页的告警层。
+     * 激光页的报警层。
      *
      * 【为什么从"底部一条"改成"居中弹窗"】实机反馈："弹窗不够明显，应该是 DFC 引爆器
      * 那种弹窗，并且把耗尽时间算在弹窗上"。原来那一条只有 16 逻辑像素高、压在页面最底下，
@@ -2673,7 +2684,7 @@ public final class ScreenCanvas {
      *   <li>哪一台 + 还剩多少（{@code warnText}）；</li>
      *   <li><b>预计多久耗尽</b>（{@code etaSeconds}，服务端实测斜率算的；测不到就说"未知"）；</li>
      * </ol>
-     * 没有告警时仍然只画底部那一行"激光状态正常"（不需要抢注意力）。
+     * 没有报警时仍然只画底部那一行"激光状态正常"（不需要抢注意力）。
      */
     private void drawLaserBanner(DfcSnapshot d) {
         int count = 0;
@@ -2760,7 +2771,7 @@ public final class ScreenCanvas {
     private static final int[] LEVEL_COLOR = {OK, WARN, CRIT, CYAN, TXT_DIM};
 
     private void drawLabel(DfcSnapshot d) {
-        // 告警规则与核心页一致：坍缩度离开 0 就整屏转红（含顶栏闪 !!）
+        // 报警规则与核心页一致：坍缩度离开 0 就整屏转红（含顶栏闪 !!）
         this.alert = ScreenLayout.alertActive(d);
         this.themeLine = this.alert ? ALERT_LINE : LINE;
         this.themeTitle = this.alert ? ALERT_TXT : TXT_DIM;
@@ -2899,7 +2910,7 @@ public final class ScreenCanvas {
 
     /**
      * 一个带底与 1px 描边的面板块。
-     * 描边颜色取 {@link #themeLine} —— 崩溃告警时整块屏的面板边框一起转暗红，
+     * 描边颜色取 {@link #themeLine} —— 崩溃报警时整块屏的面板边框一起转暗红，
      * 这是"面板主题色转红"的主要体现。
      */
     private void panel(int x, int y, int w, int h) {

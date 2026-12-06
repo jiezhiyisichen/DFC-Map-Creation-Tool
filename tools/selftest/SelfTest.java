@@ -1879,7 +1879,7 @@ public class SelfTest {
         check("间隔为 0 时不除零", ScreenLayout.temperatureRate(100.0D, 110.0D, 0L) == 0.0D);
     }
 
-    // ==================== 31b. DFC 显示：第二块屏（部件监视器）与崩溃告警 ====================
+    // ==================== 31b. DFC 显示：第二块屏（部件监视器）与崩溃报警 ====================
 
     private static void testDfcMonitorAndAlert() {
         section("DFC component monitor page + collapse alert");
@@ -1942,7 +1942,7 @@ public class SelfTest {
         check("3 台只剩 8/15 -> 警告而不是危急",
                 ScreenLayout.stabLevel(hot) == 1);
 
-        // ---- 崩溃告警的触发条件 ----
+        // ---- 崩溃报警的触发条件 ----
         // 【必须在线】冷堆的 collapsing 必然是 0，但万一哪天默认值写错，
         // 这条断言保证"没热起来的屏绝不闪 !!"。
         DfcSnapshot idle = new DfcSnapshot();
@@ -1978,7 +1978,7 @@ public class SelfTest {
         offlineAlert.linked = true;
         offlineAlert.temperature = 20.0D;
         offlineAlert.collapsing = 0.8D;
-        check("离线时不许报警（画面与告警共用同一判据）", !ScreenLayout.alertActive(offlineAlert));
+        check("离线时不许报警（画面与报警共用同一判据）", !ScreenLayout.alertActive(offlineAlert));
 
         // ---- 顶部 "!!" 的闪烁相位 ----
         check("闪烁：半周期处必翻转",
@@ -1994,11 +1994,11 @@ public class SelfTest {
         check("闪烁周期与重绘周期对齐",
                 ScreenLayout.ALERT_BLINK_MS % ScreenLayout.REFRESH_MS == 0L
                         && (ScreenLayout.ALERT_BLINK_MS / 2L) % ScreenLayout.REFRESH_MS == 0L);
-        // 告警态实际会用到的那一对时刻，必须一亮一灭。
+        // 报警态实际会用到的那一对时刻，必须一亮一灭。
         // 【注意是"相隔半个闪烁周期"】刷新率提到 0.05 秒之后，相邻两帧（50ms）
         // 都还落在同一个半周期里 —— 这里要钉的是"跨过半周期会翻转"，
         // 而不是"任意相邻两帧翻转"（那需要半周期 == 一个刷新周期，闪得看不出节奏）。
-        check("告警闪烁：相隔半个闪烁周期必翻转",
+        check("报警闪烁：相隔半个闪烁周期必翻转",
                 ScreenLayout.blinkOn(1000000L, ScreenLayout.ALERT_BLINK_MS)
                         != ScreenLayout.blinkOn(1000000L + ScreenLayout.ALERT_BLINK_MS / 2L,
                                                 ScreenLayout.ALERT_BLINK_MS));
@@ -3488,7 +3488,7 @@ public class SelfTest {
                 LaserLayout.METRIC_TOP + LaserInfo.MAX_METRICS * LaserLayout.METRIC_STEP
                         <= LaserLayout.CELL_H);
         check("读数区让开了小图", LaserLayout.METRIC_X >= LaserLayout.ICON_X + LaserLayout.ICON_W);
-        check("告警带在内容之下",
+        check("报警带在内容之下",
                 LaserLayout.BANNER_Y >= LaserLayout.CELL_Y[2] + LaserLayout.CELL_H);
 
         section("Laser display (labels)");
@@ -3586,7 +3586,7 @@ public class SelfTest {
                 && back.metrics.get(0).warn == LaserInfo.WARN_ORANGE);
     }
 
-    /** 四个格子必须都在 256x192 里面（含告警带以下的余量） */
+    /** 四个格子必须都在 256x192 里面（含报警带以下的余量） */
     private static boolean allCellsInsidePanel() {
         for (int i = 0; i < LaserLayout.SLOTS; i++) {
             if (LaserLayout.cellX(i) < 0 || LaserLayout.cellY(i) < 22) {
@@ -3886,11 +3886,11 @@ public class SelfTest {
     }
 
     // =====================================================================
-    // 警示灯 ← 显示屏 告警联动（v4.5）
+    // 警示灯 ← 显示屏 报警联动（v4.5）
     // =====================================================================
 
     /**
-     * 告警映射是**纯函数**（{@code AlertRules}），所以这里能把四个等级全部钉死。
+     * 报警映射是**纯函数**（{@code AlertRules}），所以这里能把四个等级全部钉死。
      * 这几个断言的意义：进游戏之后"灯不变色"只可能是联动没接上或没发包，
      * 不可能是阈值算错 —— 那部分已经在这里被穷举过了。
      */
@@ -3905,32 +3905,32 @@ public class SelfTest {
 
         // 未连数据源：一律不报警（否则刚放下的灯就红着）
         com.jiezhimod.dfc.DfcSnapshot cold = new com.jiezhimod.dfc.DfcSnapshot();
-        check("告警：没连数据源 = 正常",
+        check("报警：没连数据源 = 正常",
                 com.jiezhimod.alarm.AlertRules.evaluate(cold).level
                         == com.jiezhimod.alarm.AlertRules.OK);
-        check("告警：null 快照不崩",
+        check("报警：null 快照不崩",
                 com.jiezhimod.alarm.AlertRules.evaluate(null).level
                         == com.jiezhimod.alarm.AlertRules.OK);
 
-        check("告警：1000/4000 正常",
+        check("报警：1000/4000 正常",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.OK);
 
         // 温度过热 = 黄（85% 熔点）
         d.temperature = 3400.0D;
         com.jiezhimod.alarm.AlertSignal hot = com.jiezhimod.alarm.AlertRules.evaluate(d);
-        check("告警：超过熔点 85% = 警告（黄）",
+        check("报警：超过熔点 85% = 警告（黄）",
                 hot.level == com.jiezhimod.alarm.AlertRules.WARN && "hot".equals(hot.key));
-        check("告警：警告色是黄",
+        check("报警：警告色是黄",
                 com.jiezhimod.alarm.AlertRules.colorFor(hot.level)
                         == com.jiezhimod.alarm.AlertRules.COLOR_WARN);
 
         // 达到熔点 = 橙
         d.temperature = 4100.0D;
         com.jiezhimod.alarm.AlertSignal melt = com.jiezhimod.alarm.AlertRules.evaluate(d);
-        check("告警：达到熔点 = 危急（橙）",
+        check("报警：达到熔点 = 危急（橙）",
                 melt.level == com.jiezhimod.alarm.AlertRules.HIGH && "melt".equals(melt.key));
-        check("告警：危急色是橙",
+        check("报警：危急色是橙",
                 com.jiezhimod.alarm.AlertRules.colorFor(melt.level)
                         == com.jiezhimod.alarm.AlertRules.COLOR_HIGH);
 
@@ -3938,16 +3938,16 @@ public class SelfTest {
         d.temperature = 4100.0D;
         d.collapsing = 0.3D;
         com.jiezhimod.alarm.AlertSignal col = com.jiezhimod.alarm.AlertRules.evaluate(d);
-        check("告警：进入熔毁 = 熔毁（红）且压过温度",
+        check("报警：进入熔毁 = 熔毁（红）且压过温度",
                 col.level == com.jiezhimod.alarm.AlertRules.CRIT && "collapse".equals(col.key));
-        check("告警：熔毁色是红",
+        check("报警：熔毁色是红",
                 com.jiezhimod.alarm.AlertRules.colorFor(col.level)
                         == com.jiezhimod.alarm.AlertRules.COLOR_CRIT);
 
         // finalPhase 与 collapsing 一样算熔毁
         d.collapsing = 0.0D;
         d.finalPhase = true;
-        check("告警：最终阶段也算熔毁",
+        check("报警：最终阶段也算熔毁",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.CRIT);
         d.finalPhase = false;
@@ -3955,13 +3955,13 @@ public class SelfTest {
         // 引爆器
         d.detonation = true;
         com.jiezhimod.alarm.AlertSignal det = com.jiezhimod.alarm.AlertRules.evaluate(d);
-        check("告警：启动引爆器 = 熔毁（红）",
+        check("报警：启动引爆器 = 熔毁（红）",
                 det.level == com.jiezhimod.alarm.AlertRules.CRIT && "detonation".equals(det.key));
         d.detonation = false;
 
         // 堆芯已熔毁
         d.destroyed = true;
-        check("告警：堆芯熔毁 = 熔毁（红）",
+        check("报警：堆芯熔毁 = 熔毁（红）",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.CRIT);
         d.destroyed = false;
@@ -3975,9 +3975,9 @@ public class SelfTest {
         d.lasers.add(sl);
         d.temperature = 1000.0D;
         com.jiezhimod.alarm.AlertSignal laser = com.jiezhimod.alarm.AlertRules.evaluate(d);
-        check("告警：SL1 透镜耐久低 = 警告（黄）",
+        check("报警：SL1 透镜耐久低 = 警告（黄）",
                 laser.level == com.jiezhimod.alarm.AlertRules.WARN && "laser".equals(laser.key));
-        check("告警：激光告警明细带部件名", laser.detail.contains("SL1"));
+        check("报警：激光报警明细带部件名", laser.detail.contains("SL1"));
 
         com.jiezhimod.dfc.LaserInfo ol = new com.jiezhimod.dfc.LaserInfo(
                 com.jiezhimod.dfc.LaserInfo.KIND_OL, "OL1", "DFC接收器");
@@ -3985,28 +3985,65 @@ public class SelfTest {
         ol.warnHead = "冷凝胶不足";
         ol.warnText = "OL1 · 剩余 12%";
         d.lasers.add(ol);
-        check("告警：OL1 冷凝胶不足 = 危急（橙）",
+        check("报警：OL1 冷凝胶不足 = 危急（橙）",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.HIGH);
 
         sl.warn = com.jiezhimod.dfc.LaserInfo.WARN_RED;
-        check("告警：透镜将断压过冷凝胶 = 熔毁（红）",
+        check("报警：透镜将断压过冷凝胶 = 熔毁（红）",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.CRIT);
 
-        // 灯的行为：正常时灭、告警时亮，且越严重转越快
-        check("告警：正常时灯是灭的",
+        // 灯的行为：正常时灭、报警时亮，且越严重转越快
+        check("报警：正常时灯是灭的",
                 !com.jiezhimod.alarm.AlertRules.litFor(com.jiezhimod.alarm.AlertRules.OK));
-        check("告警：警告时灯亮",
+        check("报警：警告时灯亮",
                 com.jiezhimod.alarm.AlertRules.litFor(com.jiezhimod.alarm.AlertRules.WARN));
-        check("告警：转速随等级单调递增",
+        // v5.8.6 需求原话："所有情况转速为默认" —— 联动不该动转速（转速归开关控制器）
+        check("报警：所有等级转速都是默认档",
                 com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.OK)
-                        < com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.WARN)
+                        == com.jiezhimod.alarm.AlertRules.RPM_DEFAULT
                         && com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.WARN)
-                        < com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.HIGH)
+                        == com.jiezhimod.alarm.AlertRules.RPM_DEFAULT
                         && com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.HIGH)
-                        < com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.CRIT));
-        check("告警：四级的颜色两两不同",
+                        == com.jiezhimod.alarm.AlertRules.RPM_DEFAULT
+                        && com.jiezhimod.alarm.AlertRules.rpmFor(com.jiezhimod.alarm.AlertRules.CRIT)
+                        == com.jiezhimod.alarm.AlertRules.RPM_DEFAULT);
+
+        // 颜色映射钉死：黄阈值 = 黄灯、红阈值 = 橙灯、开始崩溃 = 红灯
+        check("报警：警告是黄灯",
+                com.jiezhimod.alarm.AlertRules.colorFor(com.jiezhimod.alarm.AlertRules.WARN) == 0xFFD23F);
+        check("报警：危急是橙灯",
+                com.jiezhimod.alarm.AlertRules.colorFor(com.jiezhimod.alarm.AlertRules.HIGH) == 0xFF8A00);
+        check("报警：熔毁是红灯",
+                com.jiezhimod.alarm.AlertRules.colorFor(com.jiezhimod.alarm.AlertRules.CRIT) == 0xFF1A1A);
+
+        // 自定义阈值：黄 600 / 红 900（快照里带着调试棒设的那对值）
+        d.lasers.clear();
+        d.destroyed = false;
+        d.collapsing = 0.0D;
+        d.finalPhase = false;
+        d.warnTemp = 600.0D;
+        d.critTemp = 900.0D;
+        d.meltingPoint = 3000;
+        d.temperature = 599.0D;
+        check("报警：阈值自定义后，未到黄阈值不报警",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.OK);
+        d.temperature = 601.0D;
+        check("报警：到自定义黄阈值 = 警告（黄）",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.WARN);
+        d.temperature = 901.0D;
+        check("报警：到自定义红阈值 = 危急（橙）",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.HIGH);
+        d.temperature = 601.0D;
+        d.collapsing = 0.01D;
+        check("报警：核心开始崩溃（坍缩 > 0）压过温度 = 熔毁（红）",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.CRIT);
+        check("报警：四级的颜色两两不同",
                 com.jiezhimod.alarm.AlertRules.COLOR_OK
                         != com.jiezhimod.alarm.AlertRules.COLOR_WARN
                         && com.jiezhimod.alarm.AlertRules.COLOR_WARN

@@ -228,14 +228,14 @@ public class BlockAlarmLight extends Block {
         }
         EnumDyeColor dye = EnumDyeColor.byDyeDamage(held.getMetadata());
         TileAlarmLight tile = (TileAlarmLight) te;
-        // ★ 联动中的灯颜色由告警等级决定：这里直接改会被下一次等级变化覆盖，
+        // ★ 联动中的灯颜色由报警等级决定：这里直接改会被下一次等级变化覆盖，
         //   与其让玩家以为"染料坏了"，不如明说原因（且不消耗染料）。
         if (tile.isAuto()) {
             player.sendStatusMessage(new net.minecraft.util.text.TextComponentString(
                     net.minecraft.util.text.TextFormatting.AQUA + "[jiezhimod] "
                             + net.minecraft.util.text.TextFormatting.RESET
                             + net.minecraft.util.text.TextFormatting.YELLOW
-                            + "这盏灯已联动显示屏，颜色由告警等级决定。用链接器重新绑控制台即可改回手动。"), true);
+                            + "这盏灯已联动显示屏，颜色由报警等级决定。用链接器重新绑控制台即可改回手动。"), true);
             return true;
         }
         AlarmConfig cfg = tile.config().withColor(dye.getColorValue()).withOn(true);

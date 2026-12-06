@@ -122,7 +122,7 @@ public final class DfcFormat {
      * 【2026-11-22 修正】作者口径的悬浮提示直接写 {@code Stabilization: 2000%}，
      * 也就是把原始累加值 **×100** 显示、不封顶。我们这边以前把它按"满标度 10"
      * 归一化成 100%，玩家看到的是"我们屏上 100%，作者 GUI 2000%"，对不上。
-     * 现在**显示值改成作者口径**（原始值 ×100），而**告警等级**另用
+     * 现在**显示值改成作者口径**（原始值 ×100），而**报警等级**另用
      * {@link #stabilizationRatio(double, int)} 按当前在线稳定器台数归一化 ——
      * 这两件事必须分开显示与判定，不能混为一个百分比。
      */
@@ -240,6 +240,34 @@ public final class DfcFormat {
             return 1;
         }
         return 0;
+    }
+
+    /**
+     * 热度等级（**带玩家自定义阈值版**）。
+     *
+     * <p>规则：先看自定义的绝对温度阈值（摄氏度），没设（{@code <= 0}）才退回
+     * "熔点 100% = 危急 / 85% = 警告"。两条链必须**各自**回退 ——
+     * 玩家可能只填了黄色、没填红色，这时红仍按熔点算。</p>
+     *
+     * <p>这是"屏幕变黄"和"警示灯变黄"的<b>唯一判定口</b>：画布与报警灯都走这里，
+     * 否则调了阈值只会改画面、灯还在按老规矩亮（或反过来）。</p>
+     */
+    public static int heatLevel(double temperature, int meltingPoint, double warnTemp, double critTemp) {
+        boolean crit = critTemp > 0.0D
+                ? temperature >= critTemp
+                : (meltingPoint > 0 && temperature >= meltingPoint);
+        if (crit) {
+            return 2;
+        }
+        boolean warn = warnTemp > 0.0D
+                ? temperature >= warnTemp
+                : (meltingPoint > 0 && temperature >= meltingPoint * 0.85D);
+        return warn ? 1 : 0;
+    }
+
+    /** 同上，直接吃一份快照（阈值随快照同步，客户端 / 服务端看到的是同一对） */
+    public static int heatLevel(DfcSnapshot d) {
+        return d == null ? 0 : heatLevel(d.temperature, d.meltingPoint, d.warnTemp, d.critTemp);
     }
 
     /** 热工状态文案 */

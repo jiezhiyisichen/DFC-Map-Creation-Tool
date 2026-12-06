@@ -7,7 +7,7 @@ package com.jiezhimod.dfc;
  *   左上角一块小图（就是激光器本身，开启时从图里射出光束）
  *   右边一行类型短名（SL1 / PL2 / OL1 …，颜色按类型区分）
  *   下面 5 行「名称 ………… 数值」，每行下面一条数据条（和自定义屏同款）
- * 底部留一条 16 像素高的告警带，只有在"该换透镜 / 冷凝胶不够"时才出现。
+ * 底部留一条 16 像素高的报警带，只有在"该换透镜 / 冷凝胶不够"时才出现。
  *
  * 【为什么把阈值放这里】冷凝胶"黄 / 橙 / 红"的分档、透镜耐久"低于 4 报红"，
  * 这些是最容易被随手改错的数字，而且离线自测能直接断言边界。
@@ -50,8 +50,8 @@ public final class LaserLayout {
     /** 数值右对齐的右边界（相对格子） */
     public static final int METRIC_RIGHT = CELL_W - 5;
 
-    /** 底部告警带 */
-    // ---- 告警弹窗（v4.4：实机反馈"底部那条太不显眼，要像 DFC 引爆器那种弹窗"）----
+    /** 底部报警带 */
+    // ---- 报警弹窗（v4.4：实机反馈"底部那条太不显眼，要像 DFC 引爆器那种弹窗"）----
     // 不再挤在底部一条，改成**整页压暗 + 居中卡片**：视线直接被拉到中间，
     // 卡里分三行：标题 / 哪台设备剩多少 / 预计多久耗尽。
     public static final int WARN_W = 204;
@@ -175,7 +175,7 @@ public final class LaserLayout {
         return LaserInfo.WARN_NONE;
     }
 
-    /** 警告等级 → 颜色（画名字、警示三角、告警带都用它） */
+    /** 警告等级 → 颜色（画名字、警示三角、报警带都用它） */
     public static int warnColor(int warn) {
         switch (warn) {
             case LaserInfo.WARN_RED: return 0xFFFF4B4B;

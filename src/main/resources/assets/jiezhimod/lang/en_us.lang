@@ -13,6 +13,7 @@ item.laser_connector.name=Laser Connector
 itemGroup.jiezhimod_screen=DFC Screens
 
 itemGroup.jiezhimod_redstone=jiezhimod-Redstone
+itemGroup.jiezhimod_block=jiezhimod Blocks
 
 # Notice UI
 key.categories.jiezhimod=jiezhimod
@@ -186,6 +187,13 @@ tooltip.jiezhimod.dfc_label.4=Colour = state: green ok / yellow warn / red criti
 gui.jiezhimod.debug.label.hint=Use the arrows to change each slot; the current reading is on the right
 gui.jiezhimod.debug.label.reset=Defaults
 gui.jiezhimod.debug.label.refresh=Rate %s ms
+gui.jiezhimod.debug.temp.title=Temperature alert thresholds (degC, blank = % of melting point)
+gui.jiezhimod.debug.temp.warn=Amber
+gui.jiezhimod.debug.temp.crit=Red
+gui.jiezhimod.debug.temp.apply=Apply
+gui.jiezhimod.debug.temp.default=Defaults
+gui.jiezhimod.debug.temp.effective=Active: amber %s degC / red %s degC %s
+gui.jiezhimod.debug.temp.nomp=No data source bound, no melting point reference
 
 # ===== Laser status display (v4.2) =====
 tile.dfc_laser.name=DFC Laser Status Display
@@ -260,22 +268,30 @@ gui.jiezhimod.ring.hint=Changes apply instantly; chain consoles with repeater de
 
 # ===== Rotating Alarm Light (v4.5) =====
 tile.alarm_light.name=Rotating Alarm Light
-tile.alarm_console.name=Alarm Light Console
+tile.alarm_switch.name=Alarm Light Switch
+tile.alarm_color.name=Alarm Light Color Controller
 item.alarm_connector.name=Alarm Light Connector
 tooltip.jiezhimod.alarm_light.0=Metal base, spinning reflector and a round glass dome
 tooltip.jiezhimod.alarm_light.1=It faces whichever side you click (ceiling, floor or wall)
 tooltip.jiezhimod.alarm_light.2=Right-click with a dye to recolor it instantly
-tooltip.jiezhimod.alarm_light.3=Link it to a console, or to a screen as a warning lamp
-tooltip.jiezhimod.alarm_light.4=Linked screens: color follows the alert level (yellow / orange / red) and spins faster
-tooltip.jiezhimod.alarm_console.0=Sets color and RPM, pushes them to every bound light on redstone
-tooltip.jiezhimod.alarm_console.1=Bind: sneak-right-click a light, then sneak-right-click this block
-tooltip.jiezhimod.alarm_console.2=Rising redstone edge turns lights on, falling edge turns them off
-tooltip.jiezhimod.alarm_connector.0=Links rotating alarm lights to a console, or to a screen as a warning lamp
-tooltip.jiezhimod.alarm_connector.1=Sneak-right-click a light to record it (then a console to bind)
+tooltip.jiezhimod.alarm_light.3=Link it to a controller (switch / color), or to a screen as a warning lamp
+tooltip.jiezhimod.alarm_light.4=Linked screens: amber at the amber threshold, orange at the red one, red once the core starts collapsing; spin speed unchanged
+tooltip.jiezhimod.alarm_switch.0=Redstone only: powered turns every bound light on, unpowered turns them off
+tooltip.jiezhimod.alarm_switch.1=Bind: sneak-right-click a light to record it, then sneak-right-click this block
+tooltip.jiezhimod.alarm_switch.2=Right-click to pick the spin speed used while powered (0 / 10 / 30 / 60 / 90 / 120 rpm)
+tooltip.jiezhimod.alarm_switch.3=Speed is owned here too: a light never touched by a colour controller spins at this setting
+tooltip.jiezhimod.alarm_color.0=Paints bound lights with one colour; several controllers stack
+tooltip.jiezhimod.alarm_color.1=Bind: sneak-right-click a light to record it, then sneak-right-click this block
+tooltip.jiezhimod.alarm_color.2=Powered pushes one colour layer, unpowered pops that layer off
+tooltip.jiezhimod.alarm_color.3=Example: C1 yellow on -> yellow; C2 orange on -> orange; C2 off -> back to yellow
+tooltip.jiezhimod.alarm_color.4=Colour only: it is visible while the light is on; use the switch controller for on/off
+tooltip.jiezhimod.alarm_connector.0=Links rotating alarm lights to a controller (switch / color), or to a screen as a warning lamp
+tooltip.jiezhimod.alarm_connector.1=Sneak-right-click lights to record them (several, then a controller to bind all)
 tooltip.jiezhimod.alarm_connector.2=Sneak-right-click a screen to record it as the alert source (then a light)
 tooltip.jiezhimod.alarm_connector.3=Sneak-right-click air to clear the record
-tooltip.jiezhimod.alarm_connector.4=Alerts: overheating=yellow, at melting point=orange, meltdown=red
-tooltip.jiezhimod.alarm_connector.5=Laser parts (lens / cryogel) light it up by the same levels
+tooltip.jiezhimod.alarm_connector.4=Records persist, so the same lights can be bound to several controllers; repeats are reported
+tooltip.jiezhimod.alarm_connector.5=Alerts: overheating=yellow, at melting point=orange, meltdown=red; laser parts use the same levels
+tooltip.jiezhimod.alarm_connector.6=Recorded %s / %s lights (sneak-right-click air to clear)
 alert.jiezhimod.level.0=normal
 alert.jiezhimod.level.1=warning
 alert.jiezhimod.level.2=critical
@@ -290,8 +306,16 @@ alert.jiezhimod.stab=Stabilization low
 alert.jiezhimod.laser=Laser part warning
 alert.jiezhimod.off=Screen is off
 alert.jiezhimod.nosrc=Source unavailable
-gui.jiezhimod.alarm.title=Alarm Light Console
+gui.jiezhimod.alarm_color.title=Alarm Light Color Controller
 gui.jiezhimod.alarm.rgb=Color RGB
-gui.jiezhimod.alarm.rpm=Spin speed
-gui.jiezhimod.alarm.still=stopped
+gui.jiezhimod.alarm_color.preset=Colour presets
+gui.jiezhimod.alarm_color.on=Powered (applied)
+gui.jiezhimod.alarm_color.off=Not powered (colour saved)
 gui.jiezhimod.alarm.bound=Bound
+gui.jiezhimod.alarm_switch.title=Alarm Light Switch
+gui.jiezhimod.alarm_switch.on=Powered
+gui.jiezhimod.alarm_switch.off=No redstone signal
+gui.jiezhimod.alarm_switch.rpm=Spin speed while powered
+gui.jiezhimod.alarm_switch.hint=Click a speed to apply it immediately (0 = lit but not spinning)
+gui.jiezhimod.alarm_switch.custom=Custom speed
+gui.jiezhimod.alarm_switch.apply=Apply

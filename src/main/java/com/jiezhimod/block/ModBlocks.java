@@ -33,6 +33,22 @@ public class ModBlocks {
         }
     };
 
+    /**
+     * 装置类方块单独一页（v5.8.2，名字写在 lang 的 itemGroup.jiezhimod_block）。
+     *
+     * <p>【为什么要单开一页】这些东西原来挤在「jiezhimod物品」页里，
+     * 和线圈 / 喷气背包 / 四支链接器混在一起：玩家想找一盏警示灯要先翻过半页道具。
+     * 方块归方块、道具归道具，找东西才快。</p>
+     *
+     * <p>图标用旋转警示灯 —— 它是这一页里辨识度最高的一个（一圈圆罩 + 光锥）。</p>
+     */
+    public static final CreativeTabs TAB_BLOCK = new CreativeTabs("jiezhimod_block") {
+        @Override
+        public ItemStack getTabIconItem() {
+            return new ItemStack(ModBlocks.ALARM_LIGHT);
+        }
+    };
+
     /** DFC 监控显示器（4x3x1 多方块，TESR 渲染） */
     public static final Block DFC_SCREEN = new BlockDfcScreen();
     public static final ItemBlock ITEM_DFC_SCREEN = new ItemBlock(DFC_SCREEN);
@@ -104,9 +120,18 @@ public class ModBlocks {
      */
     public static final Block ALARM_LIGHT = new BlockAlarmLight();
     public static final ItemBlock ITEM_ALARM_LIGHT = new ItemBlock(ALARM_LIGHT);
-    /** 警示灯控制台（v4.5）：配颜色 / 转速，红石上升沿把配置推给所有绑定的灯 */
-    public static final Block ALARM_CONSOLE = new BlockAlarmConsole();
-    public static final ItemBlock ITEM_ALARM_CONSOLE = new ItemBlock(ALARM_CONSOLE);
+    /**
+     * 警报灯开关控制器（v5.8.1）：只看红石 —— 通电开灯、断电关灯。
+     * 取代了 v4.5 那台"颜色 + 转速 + 开关"三合一控制台（玩家嫌它一次只能干一件事之外的操作）。
+     */
+    public static final Block ALARM_SWITCH = new BlockAlarmSwitch();
+    public static final ItemBlock ITEM_ALARM_SWITCH = new ItemBlock(ALARM_SWITCH);
+    /**
+     * 警报灯颜色控制器（v5.8.1）：界面里设 RGB，红石通电压一层颜色，断电弹掉这一层。
+     * 多台可以叠加 —— 关掉上层会自动退回下面那层（见 {@link TileAlarmLight#pushColorLayer}）。
+     */
+    public static final Block ALARM_COLOR = new BlockAlarmColor();
+    public static final ItemBlock ITEM_ALARM_COLOR = new ItemBlock(ALARM_COLOR);
 
     /** 密码盘：占一格、高半格的触摸式数字键盘（右键按面板上的键，不开界面） */
     public static final Block KEYPAD = new BlockKeypad();
@@ -132,19 +157,30 @@ public class ModBlocks {
         ITEM_ADVANCED_REPEATER.setRegistryName(ADVANCED_REPEATER.getRegistryName());
         ITEM_ADVANCED_REPEATER.setCreativeTab(TAB_REDSTONE);
         ITEM_KEYPAD.setRegistryName(KEYPAD.getRegistryName());
-        // 4.0：密码盘 / 密码控制台搬去「jiezhimod 物品」页，红石页腾出来给高级红石中继器
-        ITEM_KEYPAD.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
         ITEM_PASSWORD_CONSOLE.setRegistryName(PASSWORD_CONSOLE.getRegistryName());
-        ITEM_PASSWORD_CONSOLE.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
-        // 灯圈 / 灯圈控制台放物品页（和密码系统、激光链接器同一页，都是"装置"）
         ITEM_LIGHT_RING.setRegistryName(LIGHT_RING.getRegistryName());
-        ITEM_LIGHT_RING.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
         ITEM_RING_CONSOLE.setRegistryName(RING_CONSOLE.getRegistryName());
-        ITEM_RING_CONSOLE.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
         ITEM_ALARM_LIGHT.setRegistryName(ALARM_LIGHT.getRegistryName());
-        ITEM_ALARM_LIGHT.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
-        ITEM_ALARM_CONSOLE.setRegistryName(ALARM_CONSOLE.getRegistryName());
-        ITEM_ALARM_CONSOLE.setCreativeTab(com.jiezhimod.item.ModItems.TAB);
+        ITEM_ALARM_SWITCH.setRegistryName(ALARM_SWITCH.getRegistryName());
+        ITEM_ALARM_COLOR.setRegistryName(ALARM_COLOR.getRegistryName());
+
+        // ---- v5.8.2：装置类方块统一搬到「jiezhimod方块」页 ----
+        // ★ 方块的 tab 和 ItemBlock 的 tab **都要设**：
+        //   物品栏里那一格最终属于哪一页，取决于 Item 的 tabToDisplayOn；
+        //   而 ItemBlock 在有些路径下会回退去问方块本身（getCreativeTabToDisplayOn）。
+        //   只设一边，换一个加载顺序就可能又跑回「jiezhimod物品」页。
+        for (net.minecraft.block.Block b : new net.minecraft.block.Block[]{
+                KEYPAD, PASSWORD_CONSOLE, LIGHT_RING, RING_CONSOLE,
+                ALARM_LIGHT, ALARM_SWITCH, ALARM_COLOR}) {
+            b.setCreativeTab(TAB_BLOCK);
+        }
+        ITEM_KEYPAD.setCreativeTab(TAB_BLOCK);
+        ITEM_PASSWORD_CONSOLE.setCreativeTab(TAB_BLOCK);
+        ITEM_LIGHT_RING.setCreativeTab(TAB_BLOCK);
+        ITEM_RING_CONSOLE.setCreativeTab(TAB_BLOCK);
+        ITEM_ALARM_LIGHT.setCreativeTab(TAB_BLOCK);
+        ITEM_ALARM_SWITCH.setCreativeTab(TAB_BLOCK);
+        ITEM_ALARM_COLOR.setCreativeTab(TAB_BLOCK);
     }
 
     @SubscribeEvent
@@ -162,7 +198,8 @@ public class ModBlocks {
         event.getRegistry().register(LIGHT_RING);
         event.getRegistry().register(RING_CONSOLE);
         event.getRegistry().register(ALARM_LIGHT);
-        event.getRegistry().register(ALARM_CONSOLE);
+        event.getRegistry().register(ALARM_SWITCH);
+        event.getRegistry().register(ALARM_COLOR);
     }
 
     @SubscribeEvent
@@ -179,6 +216,7 @@ public class ModBlocks {
         event.getRegistry().register(ITEM_LIGHT_RING);
         event.getRegistry().register(ITEM_RING_CONSOLE);
         event.getRegistry().register(ITEM_ALARM_LIGHT);
-        event.getRegistry().register(ITEM_ALARM_CONSOLE);
+        event.getRegistry().register(ITEM_ALARM_SWITCH);
+        event.getRegistry().register(ITEM_ALARM_COLOR);
     }
 }

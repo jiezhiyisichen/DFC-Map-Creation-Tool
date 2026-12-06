@@ -84,11 +84,19 @@ public class ClientProxy extends CommonProxy {
         JiezhiMod.warn("[GuiClient] id=" + id + " pos=" + x + "," + y + "," + z
                 + " te=" + (world.getTileEntity(new BlockPos(x, y, z)) == null ? "null"
                 : world.getTileEntity(new BlockPos(x, y, z)).getClass().getSimpleName()));
-        if (id == GUI_ALARM_CONSOLE) {
+        if (id == GUI_ALARM_COLOR) {
             TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
-            if (te instanceof com.jiezhimod.block.TileAlarmConsole) {
-                return new com.jiezhimod.client.gui.GuiAlarmConsole(
-                        (com.jiezhimod.block.TileAlarmConsole) te);
+            if (te instanceof com.jiezhimod.block.TileAlarmColor) {
+                return new com.jiezhimod.client.gui.GuiAlarmColor(
+                        (com.jiezhimod.block.TileAlarmColor) te);
+            }
+            return null;
+        }
+        if (id == GUI_ALARM_SWITCH) {
+            TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
+            if (te instanceof com.jiezhimod.block.TileAlarmSwitch) {
+                return new com.jiezhimod.client.gui.GuiAlarmSwitch(
+                        (com.jiezhimod.block.TileAlarmSwitch) te);
             }
             return null;
         }
@@ -241,9 +249,14 @@ public class ClientProxy extends CommonProxy {
         if (alarmLightItem != null) {
             bindItemModel(alarmLightItem, "jiezhimod:alarm_light");
         }
-        Item alarmConsoleItem = Item.getItemFromBlock(ModBlocks.ALARM_CONSOLE);
-        if (alarmConsoleItem != null) {
-            bindItemModel(alarmConsoleItem, "jiezhimod:alarm_console");
+        // v5.8.1：原来的「警示灯控制台」拆成「开关控制器」+「颜色控制器」两台
+        Item alarmSwitchItem = Item.getItemFromBlock(ModBlocks.ALARM_SWITCH);
+        if (alarmSwitchItem != null) {
+            bindItemModel(alarmSwitchItem, "jiezhimod:alarm_switch");
+        }
+        Item alarmColorItem = Item.getItemFromBlock(ModBlocks.ALARM_COLOR);
+        if (alarmColorItem != null) {
+            bindItemModel(alarmColorItem, "jiezhimod:alarm_color");
         }
         bindItemModel(com.jiezhimod.item.ModItems.ALARM_CONNECTOR, "jiezhimod:alarm_connector");
         Item ringConsoleItem = Item.getItemFromBlock(ModBlocks.RING_CONSOLE);

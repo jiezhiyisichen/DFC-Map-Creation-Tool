@@ -1,0 +1,10 @@
+{
+    "variants": {
+        "active=false": {
+            "model": "jiezhimod:alarm_switch"
+        },
+        "active=true": {
+            "model": "jiezhimod:alarm_switch_on"
+        }
+    }
+}

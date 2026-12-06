@@ -61,17 +61,17 @@ public class CanvasDump {
         sparse.labelMetrics[4] = com.jiezhimod.dfc.LabelLayout.M_NONE;
         sparse.labelMetrics[6] = com.jiezhimod.dfc.LabelLayout.M_NONE;
         dump("label_sparse", 999999L, true, sparse, ev, ScreenCanvas.PAGE_LABEL);
-        // 告警态：整屏转红 + 顶栏闪 !!
+        // 报警态：整屏转红 + 顶栏闪 !!
         DfcSnapshot labelAlert = DfcSnapshot.copied(snap);
         labelAlert.collapsing = 0.34D;
         labelAlert.explosionIn = 79.0D;
         dump("label_alert", 999999L, true, labelAlert, ev, ScreenCanvas.PAGE_LABEL);
         // 未绑定 / 冷堆
         dump("label_nolink", 999999L, true, DfcSnapshot.empty(), ev, ScreenCanvas.PAGE_LABEL);
-        // 第六块屏：激光状态（四类各一台，带黄/橙/红三档告警）
+        // 第六块屏：激光状态（四类各一台，带黄/橙/红三档报警）
         dumpLaser();
 
-        // 崩溃告警：collapsing 只要 > 0 就该整屏转暗红 + 盘心立刻变黄 + 顶部闪烁 !!
+        // 崩溃报警：collapsing 只要 > 0 就该整屏转暗红 + 盘心立刻变黄 + 顶部闪烁 !!
         DfcSnapshot onset = DfcSnapshot.copied(snap);
         onset.collapsing = 0.05D;
         onset.explosionIn = 114.0D;
@@ -98,7 +98,7 @@ public class CanvasDump {
         sHigh.stabilization = 19.6D;
         dump("main_stab_full", 999999L, true, sHigh, ev, ScreenCanvas.PAGE_CORE);
 
-        // 闪烁相位对比：同一告警快照、两个相差半个周期的时刻，!! 必须一亮一灭
+        // 闪烁相位对比：同一报警快照、两个相差半个周期的时刻，!! 必须一亮一灭
         // （半周期 = ALERT_BLINK_MS/2 = 800/2 = 400ms，这里错开 400ms 取两帧）
         dump("alert_blink_on", 1000000L, true, alert, ev, ScreenCanvas.PAGE_CORE);
         dump("alert_blink_off", 1000400L, true, alert, ev, ScreenCanvas.PAGE_CORE);
@@ -108,13 +108,17 @@ public class CanvasDump {
         dump("fault_start", 999999L, true, alert, ev, ScreenCanvas.PAGE_CORE, 200L);
         dump("fault_near", 999999L, true, alert, ev, ScreenCanvas.PAGE_CORE, 3600L);
 
-        // 离线态：反应堆温度不到 100°C —— 整屏改画"离线"页，不许出现任何红色告警元素
+        // 离线态：反应堆温度不到 100°C —— 整屏改画"离线"页，不许出现任何红色报警元素
         DfcSnapshot cold = DfcSnapshot.copied(snap);
         cold.temperature = 12.5D;
         cold.stabilization = 0.0D;
         cold.collapsing = 0.0D;
         cold.containedEnergy = 0.0D;
         dump("main_offline", 999999L, true, cold, ev, ScreenCanvas.PAGE_CORE);
+        // ★ 离线页不许被"分区重画"盖残：先画一帧离线，再改温度重画一帧，
+        //   必须与"直接整屏画第二帧"逐像素一致（5.8.4 实机：离线页上叠着在线页三块内容）
+        checkOfflineNoResidue(cold, ev);
+
         // 门槛正下方 / 正上方各来一张，肉眼确认 100°C 这条线画在哪
         cold.temperature = 99.99D;
         dump("main_offline_edge", 999999L, true, cold, ev, ScreenCanvas.PAGE_CORE);
@@ -271,6 +275,49 @@ public class CanvasDump {
         }
     }
 
+    /**
+     * 离线页的"残影"自测。
+     *
+     * <p>离线页是**整屏替换**，但它是用同一份快照画的；只要温度一动，
+     * 分区重画就会把"在线页的温度卡片"画回去 —— 实机表现就是离线大字上叠着
+     * 温度 / 能量 / 运行时长三块旧内容。这里逐像素比对抓死它。</p>
+     */
+    private static void checkOfflineNoResidue(DfcSnapshot cold, List<String> ev) throws Exception {
+        DfcSnapshot a1 = DfcSnapshot.copied(cold);
+        a1.temperature = 12.5D;
+        DfcSnapshot a2 = DfcSnapshot.copied(cold);
+        a2.temperature = 42.0D;          // 温度变了 => 旧代码会走分区重画
+
+        ScreenCanvas inc = new ScreenCanvas();
+        ScreenCanvas.beginFrame();
+        inc.render(999999L, true, a1, ev, ScreenCanvas.PAGE_CORE);
+        ScreenCanvas.beginFrame();
+        inc.render(999999L, true, a2, ev, ScreenCanvas.PAGE_CORE);
+
+        ScreenCanvas ref = new ScreenCanvas();
+        ScreenCanvas.beginFrame();
+        ref.render(999999L, true, a2, ev, ScreenCanvas.PAGE_CORE);
+
+        Field fp = ScreenCanvas.class.getDeclaredField("pixels");
+        fp.setAccessible(true);
+        int[] x = (int[]) fp.get(inc);
+        int[] r = (int[]) fp.get(ref);
+        int diff = 0;
+        for (int i = 0; i < x.length; i++) {
+            if (x[i] != r[i]) {
+                diff++;
+            }
+        }
+        System.out.println("OFFLINE RESIDUE: diff=" + diff + " / " + x.length);
+        if (diff != 0) {
+            Field fi = ScreenCanvas.class.getDeclaredField("image");
+            fi.setAccessible(true);
+            ImageIO.write((BufferedImage) fi.get(inc), "png",
+                    new File(System.getProperty("dumpDir", "."), "offline_residue.png"));
+            throw new AssertionError("离线页出现残留像素 " + diff + " 个（分区重画盖回在线内容）");
+        }
+    }
+
     private static void dump(String tag, long ms, boolean powered,
                              DfcSnapshot snap, List<String> ev, int page) throws Exception {
         dump(tag, ms, powered, snap, ev, page, -1L);
@@ -334,7 +381,7 @@ public class CanvasDump {
 
     /**
      * 导出激光状态页：四类激光各一台，故意让冷凝胶 / 透镜耐久分别落在黄 / 橙 / 红三档，
-     * 这样一张图就能同时检查：类型配色、数据条、警示三角、底部告警带。
+     * 这样一张图就能同时检查：类型配色、数据条、警示三角、底部报警带。
      */
     private static void dumpLaser() throws Exception {
         DfcSnapshot d = realistic();
@@ -587,7 +634,7 @@ public class CanvasDump {
         //  stabilization 是各稳定器累加值，满标度 20（作者 GUI 显示 2000%），显示值 = 原始×100
         //  collapsing 是 0~1 的熔毁进度
         d.stabilization = 20.0D;
-        // 正常工况：不崩溃（collapsing = 0）—— 告警态由 main_collapse_start / main_alert 单独构造，
+        // 正常工况：不崩溃（collapsing = 0）—— 报警态由 main_collapse_start / main_alert 单独构造，
         // 否则"正常主界面"这张基线图会自带红色主题，等于没验证过正常长什么样。
         d.collapsing = 0.0D;
         // 核心能量：原始值口径，×1000 才是 SPK（见 DfcFormat.SPK_SCALE）。
