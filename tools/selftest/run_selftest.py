@@ -1284,7 +1284,25 @@ def main():
                   " 只在\"和存档值不同\"时推会让灯永远点不亮（5.8.6 实机）")
             return 1
 
+    # ★ v5.8.7：联动灯"亮着却是 0 转速"—— NBT 缺键用 0 顶替 + 旧报警写进去的 0 没人纠正
+    _cfg = _strip_java_comments(_src("com/jiezhimod/alarm/AlarmConfig.java"))
+    if 'hasKey("ARpm")' not in _cfg:
+        print("      AlarmConfig.readFromNBT: 读转速必须 hasKey(ARpm) 兜底 —— "
+              "getInteger 缺键返回 0，灯会「亮着却不转」（docs/踩坑记录 #38）")
+        return 1
+    if 'hasKey("AColor")' not in _cfg:
+        print("      AlarmConfig.readFromNBT: 颜色也要 hasKey 兜底，缺键读成 0 = 纯黑灯")
+        return 1
+
     _lit = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
+    if "rpmExplicit" not in _lit or "ARpmCtrl" not in _lit:
+        print("      TileAlarmLight: 必须有 rpmExplicit（落盘 ARpmCtrl）—— "
+              "用来区分「玩家故意设 0」和「旧版本写进去的 0」")
+        return 1
+    if "targetOn && rpm <= 0 && !this.rpmExplicit" not in _lit:
+        print("      TileAlarmLight.applyAlert: 点亮时若转速是历史遗留的 0，必须救回 "
+              "AlertRules.RPM_DEFAULT，否则联动灯永远不转")
+        return 1
     if "litByAlert" not in _lit or "boolean targetOn = lit ? true" not in _lit:
         print("      TileAlarmLight.applyAlert: 必须记住\"这盏灯是不是报警点亮的\" ——"
               " 否则报警等级回落到 0 时会把开关控制器点亮的灯一起关掉（表现：不转）")

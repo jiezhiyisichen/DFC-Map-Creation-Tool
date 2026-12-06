@@ -82,9 +82,24 @@ public class AlarmConfig {
         return c;
     }
 
+    /**
+     * 缺键时的兜底：**绝不用 0 顶替**。
+     *
+     * <p>{@code NBTTagCompound.getInteger("ARpm")} 在键不存在时返回 0，
+     * 于是一份"从来没存过转速"的 NBT 会被读成 0 rpm —— 表现就是"灯亮着却不转"。
+     * 这正是 v5.8.6 实机报的那条：老的报警代码在等级 0 时写过 {@code rpm=0}，
+     * 之后联动就不再动转速，于是那盏灯永久停在 0。</p>
+     *
+     * <p>颜色同理：缺 {@code AColor} 时若读成 0 就是纯黑（灯亮着但看不见光）。</p>
+     */
     public void readFromNBT(NBTTagCompound c) {
-        this.color = c.getInteger("AColor") & 0xFFFFFF;
-        this.rpm = clampRpm(c.getInteger("ARpm"));
+        if (c.hasKey("AColor")) {
+            this.color = c.getInteger("AColor") & 0xFFFFFF;
+        }
+        // 没有键 = 老存档 / 别的路径写的：用默认转速，不是 0
+        this.rpm = c.hasKey("ARpm")
+                ? clampRpm(c.getInteger("ARpm"))
+                : AlertRules.RPM_DEFAULT;
         this.on = c.getBoolean("AOn");
     }
 

@@ -83,6 +83,23 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
      */
     private boolean litByAlert;
 
+    /**
+     * 转速是不是**被控制器显式设过**（v5.8.7）。
+     *
+     * <p>它只用来区分这两种「0 rpm」：</p>
+     * <ul>
+     *   <li>玩家在开关控制器里**故意**选的 0（只亮不转）—— 必须尊重；</li>
+     *   <li>历史遗留 / 老存档里被旧报警代码写进去的 0 —— 必须纠正，
+     *       否则联动灯永远"亮着不转"（v5.8.6 实机）。</li>
+     * </ul>
+     *
+     * <p>★ 为什么不能只判 {@code rpm == 0}：v5.8.5 之前的报警代码在等级 0 时会写
+     * {@code withRpm(rpmFor(OK))}（那时 OK = 0），于是**每盏被联动过的灯**存档里都躺着
+     * 一个 0；v5.8.6 改成"联动不动转速"之后，这个 0 就再也没人改回去，
+     * 灯从此亮着不转。落盘这个标志位，才能既纠正历史数据、又不踩玩家的显式选择。</p>
+     */
+    private boolean rpmExplicit;
+
     /** 轮询节流：读 DFC 要走一堆反射，别每刻都来 */
     private static final int SCAN_TICKS = 10;
     private int scanTimer;
@@ -151,6 +168,7 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
      */
     public void applySwitch(boolean on) {
         this.litByAlert = false;   // 开关（或玩家）接管亮灭，报警不再对它负责
+        this.rpmExplicit = true;   // 转速也算"有人管了"：0 就是玩家要的只亮不转
         this.applyResolved(this.cfg.rpm, on);
     }
 
@@ -169,7 +187,14 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         //   以前会把灯一起关掉 —— 表现就是"红石通着、转速设好了，灯却不转"（v5.8.6 实机）。
         boolean targetOn = lit ? true : (this.litByAlert ? false : this.cfg.on);
         this.litByAlert = lit;
-        this.applyResolved(this.cfg.rpm, targetOn);
+        // ★ 要亮却拿着 0 转速、而且这个 0 不是控制器显式设的 ⇒ 救回默认档。
+        //   否则"灯亮了但不转"—— 报警联动的画面里灯转起来才是"在工作"的信号，
+        //   而历史存档里那种 0 是旧版本写进去的垃圾值（见 rpmExplicit 注释）。
+        int rpm = this.cfg.rpm;
+        if (targetOn && rpm <= 0 && !this.rpmExplicit) {
+            rpm = AlertRules.RPM_DEFAULT;
+        }
+        this.applyResolved(rpm, targetOn);
     }
 
     /**
@@ -181,6 +206,7 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
      */
     public void applySwitch(boolean on, int rpm) {
         this.litByAlert = false;   // 同上：亮灭交给开关控制器
+        this.rpmExplicit = true;   // 控制器显式给了转速（含 0），报警别再纠正它
         this.applyResolved(AlarmConfig.clampRpm(rpm), on);
     }
 
@@ -386,7 +412,9 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
     private void dbgAlert(AlertSignal sig) {
         if (dbgAlertCount++ < 60) {
             com.jiezhimod.JiezhiMod.warn("[Alarm] " + this.pos + " level=" + sig.level
-                    + " " + sig.key + (sig.detail.isEmpty() ? "" : " (" + sig.detail + ")"));
+                    + " " + sig.key + (sig.detail.isEmpty() ? "" : " (" + sig.detail + ")")
+                    + " on=" + this.cfg.on + " rpm=" + this.cfg.rpm
+                    + (this.rpmExplicit ? "(ctrl)" : ""));
         }
     }
 
@@ -541,6 +569,12 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         }
         // AColor 存的是"当时生效的颜色"，层栈重放一遍才是当前该画的那一份
         this.cfg.color = this.effectiveColor();
+        this.rpmExplicit = compound.getBoolean("ARpmCtrl");
+        // 历史数据自愈：没有"控制器设过"的标记却存着 0 rpm ⇒ 那是旧报警代码写的，
+        // 直接改回默认档（否则读档后这盏灯永远亮着不转）。
+        if (!this.rpmExplicit && this.cfg.rpm <= 0) {
+            this.cfg.rpm = AlertRules.RPM_DEFAULT;
+        }
         // 等级不存盘：重载后 10 刻内会重新判一次，存了反而可能和现场不符
         this.alertLevel = -1;
         this.scanTimer = 0;
@@ -551,6 +585,7 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         super.writeToNBT(compound);
         this.cfg.writeToNBT(compound);
         compound.setInteger("ABaseColor", this.baseColor & 0xFFFFFF);
+        compound.setBoolean("ARpmCtrl", this.rpmExplicit);
         NBTTagList list = new NBTTagList();
         for (ColorLayer l : this.layers) {
             if (l.pos == null) {
@@ -579,6 +614,7 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         // AColor 已经是"生效色"，客户端拿它画画面就够；ABaseColor 顺手带上，
         // 免得客户端那份 baseColor 一直停在默认值（将来若在客户端算色就会跳）。
         c.setInteger("ABaseColor", this.baseColor & 0xFFFFFF);
+        c.setBoolean("ARpmCtrl", this.rpmExplicit);
         return c;
     }
 
@@ -592,6 +628,9 @@ public class TileAlarmLight extends TileEntity implements ITickable, ISpotLightS
         this.cfg.readFromNBT(pkt.getNbtCompound());
         if (pkt.getNbtCompound().hasKey("ABaseColor")) {
             this.baseColor = pkt.getNbtCompound().getInteger("ABaseColor") & 0xFFFFFF;
+        }
+        if (pkt.getNbtCompound().hasKey("ARpmCtrl")) {
+            this.rpmExplicit = pkt.getNbtCompound().getBoolean("ARpmCtrl");
         }
         this.phaseOffset = this.phaseFromPos();
         if (this.world != null) {
