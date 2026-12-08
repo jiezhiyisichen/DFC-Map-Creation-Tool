@@ -288,7 +288,8 @@ public final class LabelLayout {
                 if (!ScreenLayout.online(d)) {
                     return L_MUTE;   // 冷堆：温度还没到工作值，一切读数没意义
                 }
-                int lv = DfcFormat.heatLevel(d.temperature, d.meltingPoint);
+                // 吃快照：自定义阈值（调试棒设的）也要生效，和核心页 / 警示灯同一口径
+                int lv = DfcFormat.heatLevel(d);
                 return lv == 2 ? L_CRIT : lv == 1 ? L_WARN : L_OK;
             }
             case M_STAB: {

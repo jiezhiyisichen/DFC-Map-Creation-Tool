@@ -1294,6 +1294,28 @@ def main():
         print("      AlarmConfig.readFromNBT: 颜色也要 hasKey 兜底，缺键读成 0 = 纯黑灯")
         return 1
 
+    # ★ v5.8.8：温度等级只能有一个口径。曾经画布 / 标注屏 / 事件栏各用一版
+    #   `heatLevel(temperature, meltingPoint)`（只按熔点比例），于是玩家设了自定义阈值后
+    #   出现"警示灯黄了、屏幕数字还是绿的"。那个重载已删除，这里再钉一道源码哨兵。
+    _bad = []
+    for _rel in ("com/jiezhimod/client/dfc/ScreenCanvas.java",
+                 "com/jiezhimod/dfc/LabelLayout.java",
+                 "com/jiezhimod/dfc/ScreenLayout.java"):
+        _t = _strip_java_comments(_src(_rel))
+        for _pat in ("heatLevel(d.temperature", "heatLevel(prev.temperature",
+                     "heatLevel(cur.temperature"):
+            if _pat in _t:
+                _bad.append(_rel + " -> " + _pat)
+    if _bad:
+        print("      温度等级又出现\"只按熔点比例\"的旧口径：%s" % ", ".join(_bad))
+        print("      自定义阈值会被绕过（屏幕绿、灯黄）。一律改用 DfcFormat.heatLevel(快照)")
+        return 1
+    _rules_src = _strip_java_comments(_src("com/jiezhimod/alarm/AlertRules.java"))
+    if "ScreenLayout.online(d) ? DfcFormat.heatLevel(d) : 0" not in _rules_src:
+        print("      AlertRules: 温度报警必须带 online() 门槛 —— "
+              "自定义黄阈值可以低于 100°C，此时屏幕还在离线页，灯不该亮")
+        return 1
+
     _lit = _strip_java_comments(_src("com/jiezhimod/block/TileAlarmLight.java"))
     if "rpmExplicit" not in _lit or "ARpmCtrl" not in _lit:
         print("      TileAlarmLight: 必须有 rpmExplicit（落盘 ARpmCtrl）—— "

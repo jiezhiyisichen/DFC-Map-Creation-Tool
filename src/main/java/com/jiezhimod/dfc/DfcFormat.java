@@ -224,23 +224,11 @@ public final class DfcFormat {
         return String.format(java.util.Locale.ROOT, "%02d:%02d", m, s);
     }
 
-    /**
-     * 热工状态等级：0 = 正常，1 = 警告（超熔点 85%），2 = 危急（超熔点）。
-     * 界面据此换色，所以单独抽出来做纯函数。
-     */
-    public static int heatLevel(double temperature, int meltingPoint) {
-        if (meltingPoint <= 0) {
-            return 0;
-        }
-        double ratio = temperature / (double) meltingPoint;
-        if (ratio >= 1.0D) {
-            return 2;
-        }
-        if (ratio >= 0.85D) {
-            return 1;
-        }
-        return 0;
-    }
+    // ★ v5.8.8：删掉了 heatLevel(double temperature, int meltingPoint) 这个重载。
+    //   它是"只按熔点比例"的老口径，看不到玩家用调试棒设的自定义阈值。
+    //   留着它就会不断有人（包括我自己）在新画面上误用，表现为
+    //   "警示灯按自定义阈值变黄了，屏幕上的数字还是绿的"。
+    //   现在**只有** heatLevel(d) / heatLevel(temp, mp, warn, crit) 两个入口。
 
     /**
      * 热度等级（**带玩家自定义阈值版**）。

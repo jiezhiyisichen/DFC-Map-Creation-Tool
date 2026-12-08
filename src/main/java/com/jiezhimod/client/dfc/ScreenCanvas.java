@@ -1982,9 +1982,15 @@ public final class ScreenCanvas {
         graphLastSampleMs = ms;
     }
 
-    /** 温度实时值的配色：走和核心页同一套热工分级（正常绿 / 接近熔点黄 / 超熔点红） */
+    /**
+     * 温度实时值的配色：走和核心页同一套热工分级（正常绿 / 到「黄」阈值黄 / 到「红」阈值红）。
+     *
+     * <p>★ 必须吃**快照**而不是 {@code (temperature, meltingPoint)} —— 后者是"按熔点比例"
+     * 的老口径，看不到调试棒设的自定义阈值。用错的话会出现：警示灯按自定义阈值变黄了，
+     * 屏幕上的数字还是绿的（v5.8.8 实机）。</p>
+     */
     private static int tempColor(DfcSnapshot d) {
-        int lv = DfcFormat.heatLevel(d.temperature, d.meltingPoint);
+        int lv = DfcFormat.heatLevel(d);
         return lv == 2 ? CRIT : (lv == 1 ? WARN : OK);
     }
 

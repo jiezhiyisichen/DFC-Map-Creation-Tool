@@ -85,7 +85,10 @@ public final class AlertRules {
         // 温度：默认 85% 熔点 = 黄、到熔点 = 橙；玩家可在显示器上用调试棒改成绝对温度。
         // ★ 判定必须与屏幕画面走**同一个** DfcFormat.heatLevel —— 否则调了阈值会出现
         //   "屏幕黄了灯还绿着"，那正是本轮要修的联动不一致。
-        int heat = DfcFormat.heatLevel(d);
+        // ★ 必须带 online() 门槛：屏幕在 100°C 以下显示的是"离线页"，根本不画温度读数。
+        //   若玩家把黄阈值填到 100°C 以下（自定义允许），没有这道门槛就会出现
+        //   "屏幕还停在离线页、警示灯已经黄了"（v5.8.8 实机）。
+        int heat = ScreenLayout.online(d) ? DfcFormat.heatLevel(d) : 0;
         if (heat >= 2) {
             best = worse(best, new AlertSignal(HIGH, "melt",
                     DfcFormat.temperature(d.temperature)));

@@ -1715,10 +1715,14 @@ public class SelfTest {
                         && DfcFormat.stabilizationFullScale(3) == 15.0D
                         && DfcFormat.stabilizationFullScale(2) == 10.0D);
 
-        check("热工：低于熔点 85% 算正常", DfcFormat.heatLevel(849.0D, 1000) == 0);
-        check("热工：85% 起警告", DfcFormat.heatLevel(850.0D, 1000) == 1);
-        check("热工：达到熔点算危急", DfcFormat.heatLevel(1000.0D, 1000) == 2);
-        check("热工：熔点未知时不误报", DfcFormat.heatLevel(99999.0D, 0) == 0);
+        check("热工：低于熔点 85% 算正常", DfcFormat.heatLevel(849.0D, 1000, 0.0D, 0.0D) == 0);
+        check("热工：85% 起警告", DfcFormat.heatLevel(850.0D, 1000, 0.0D, 0.0D) == 1);
+        check("热工：达到熔点算危急", DfcFormat.heatLevel(1000.0D, 1000, 0.0D, 0.0D) == 2);
+        check("热工：熔点未知时不误报", DfcFormat.heatLevel(99999.0D, 0, 0.0D, 0.0D) == 0);
+        check("热工：自定义阈值优先于熔点比例",
+                DfcFormat.heatLevel(650.0D, 3000, 600.0D, 900.0D) == 1
+                        && DfcFormat.heatLevel(950.0D, 3000, 600.0D, 900.0D) == 2
+                        && DfcFormat.heatLevel(550.0D, 3000, 600.0D, 900.0D) == 0);
         check("热工文案（中文，面板上直接显示）", DfcFormat.heatLabel(2).equals("危急")
                 && DfcFormat.heatLabel(1).equals("警告")
                 && DfcFormat.heatLabel(0).equals("正常"));
@@ -4038,6 +4042,23 @@ public class SelfTest {
         check("报警：到自定义红阈值 = 危急（橙）",
                 com.jiezhimod.alarm.AlertRules.evaluate(d).level
                         == com.jiezhimod.alarm.AlertRules.HIGH);
+        // 自定义阈值可以低于工作温度（100°C）：此时屏幕还停在离线页，不画温度读数，
+        // 灯也不该亮（v5.8.8 实机："屏幕绿着/离线，灯已经黄了"）
+        d.warnTemp = 60.0D;
+        d.critTemp = 900.0D;
+        d.temperature = 90.0D;
+        check("报警：自定义黄阈值低于 100°C 时，离线态不报警",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.OK);
+        d.temperature = 105.0D;
+        check("报警：堆芯在线后同一阈值立即生效",
+                com.jiezhimod.alarm.AlertRules.evaluate(d).level
+                        == com.jiezhimod.alarm.AlertRules.WARN);
+        // 屏幕上的温度配色必须和报警灯同源（同一份快照 + 同一对阈值）
+        check("屏幕：温度实时值配色吃快照（含自定义阈值）",
+                com.jiezhimod.dfc.DfcFormat.heatLevel(d) == 1);
+
+        d.warnTemp = 600.0D;
         d.temperature = 601.0D;
         d.collapsing = 0.01D;
         check("报警：核心开始崩溃（坍缩 > 0）压过温度 = 熔毁（红）",

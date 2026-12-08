@@ -183,8 +183,9 @@ public final class ScreenLayout {
         }
 
         // 热工
-        int lvPrev = DfcFormat.heatLevel(prev.temperature, prev.meltingPoint);
-        int lvCur = DfcFormat.heatLevel(cur.temperature, cur.meltingPoint);
+        // 吃快照（含自定义阈值）：否则玩家把黄阈值调低之后，屏幕上已经黄了、事件栏还说"正常"
+        int lvPrev = DfcFormat.heatLevel(prev);
+        int lvCur = DfcFormat.heatLevel(cur);
         if (lvCur > lvPrev) {
             out.add(lvCur == 2
                     ? "!! 温度危急 " + DfcFormat.temperature(cur.temperature)
