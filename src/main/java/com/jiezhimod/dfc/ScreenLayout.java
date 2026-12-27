@@ -15,15 +15,24 @@ import java.util.List;
 public final class ScreenLayout {
 
     // ==================== 时间轴 ====================
-    /** 开机画面（节枝OS）时长 */
-    public static final long BOOT_MS = 1100L;
-    /** 控制台每行日志出现的间隔 */
-    public static final long CONSOLE_LINE_MS = 240L;
-    /** 控制台阶段额外停留时间（日志出完后再等一会） */
-    public static final long CONSOLE_TAIL_MS = 600L;
+    //
+    // 【v5.9.0 重排】原来的顺序是「logo -> 控制台 -> 主界面」，而且控制台上还有
+    // "启动自检"这种标题条。玩家要的是**像真机一样**：开机先全黑，只有命令行在滚；
+    // 滚完才亮 logo 说"正在进入图形化操作界面"，然后界面左滑出、主界面右滑入。
+    /** 控制台每行日志出现的间隔（24 行 ≈ 1.3 秒，太快看不清、太慢像卡住） */
+    public static final long CONSOLE_LINE_MS = 52L;
+    /** 日志出完后的短暂停顿（让最后一行 "ready." 留一口气） */
+    public static final long CONSOLE_TAIL_MS = 260L;
+    /** logo 页时长（JDFTS-OS + 正在进入图形化操作界面） */
+    public static final long LOGO_MS = 950L;
+    /** 转场时长：logo 向右滑出、主界面从右滑入 */
+    public static final long SLIDE_MS = 260L;
 
-    public static final int PHASE_BOOT = 0;
-    public static final int PHASE_CONSOLE = 1;
+    /** 阶段 0：黑底命令行（内核日志滚动） */
+    public static final int PHASE_CONSOLE = 0;
+    /** 阶段 1：品牌页（JDFTS-OS logo + 正在进入图形化操作界面） */
+    public static final int PHASE_LOGO = 1;
+    /** 阶段 2：图形界面（各页数据） */
     public static final int PHASE_MAIN = 2;
 
     // ==================== 熔毁报错页 ====================
@@ -91,10 +100,17 @@ public final class ScreenLayout {
      * 但设备名留着 DFC 的特征，让玩家一眼看懂这屏连的是什么。
      */
     public static final String[] BOOT_LOG = {
-            "JIEZHI-OS 1.4.2  (build 20171003)",
-            "POST ................................ OK",
-            "display controller ....... 4x3x1 LCD",
-            "probing DFCLINK bus ................ OK",
+            "JDFTS-OS 3.1.0  (build 20180412)",
+            "kernel image .............. /boot/jdfts.ko",
+            "mounting rootfs ................... OK",
+            "loading /user/lib/main.exe ........ OK",
+            "loading /user/lib/render.dll ...... OK",
+            "loading /user/lib/telemetry.sys ... OK",
+            "loading /user/lib/dfclink.sys ..... OK",
+            "loading /user/lib/gauge.mod ........ OK",
+            "loading /user/lib/hazard.mod ....... OK",
+            "loading /user/config/display.cfg ... OK",
+            "probing DFCLINK bus ............... OK",
             "  dev0  DARK FUSION CORE      [bound]",
             "  dev1  DFC STABILIZER        [bound]",
             "mounting telemetry endpoints",
@@ -102,8 +118,11 @@ public final class ScreenLayout {
             "  core.stabilization ......... online",
             "  core.energy ................ online",
             "  core.struct ................ online",
-            "loading gauge module ............... OK",
-            "starting renderer .................. OK",
+            "calibrating thermal sensors ....... OK",
+            "initializing compositor ........... OK",
+            "starting input service ............ OK",
+            "handing over to graphical target",
+            "graphical target ................ ready",
             "ready.",
     };
 
@@ -112,11 +131,11 @@ public final class ScreenLayout {
 
     /** 当前处于哪个阶段（相对"按下开关"过去了多少毫秒） */
     public static int phaseAt(long sinceOnMs) {
-        if (sinceOnMs < BOOT_MS) {
-            return PHASE_BOOT;
-        }
-        if (sinceOnMs < BOOT_MS + CONSOLE_MS()) {
+        if (sinceOnMs < CONSOLE_MS()) {
             return PHASE_CONSOLE;
+        }
+        if (sinceOnMs < CONSOLE_MS() + LOGO_MS) {
+            return PHASE_LOGO;
         }
         return PHASE_MAIN;
     }
@@ -126,17 +145,56 @@ public final class ScreenLayout {
         return BOOT_LOG.length * CONSOLE_LINE_MS + CONSOLE_TAIL_MS;
     }
 
-    /** 开机画面到主界面的总耗时 */
+    /** 开机（命令行 + 品牌页）到主界面的总耗时 */
     public static long totalBootMs() {
-        return BOOT_MS + CONSOLE_MS();
+        return CONSOLE_MS() + LOGO_MS;
+    }
+
+    /**
+     * 转场进度：0 = 刚进主界面（logo 还占满屏）、1 = 转场结束。
+     *
+     * <p>只在这 {@link #SLIDE_MS} 毫秒内小于 1；主界面画布据此把 logo 往左推、
+     * 把主界面从右侧拉进来。返回 1 表示"不用动画"，调用方可以直接画整页。</p>
+     */
+    public static float slideProgress(long sinceOnMs) {
+        long t = sinceOnMs - totalBootMs();
+        if (t < 0L) {
+            return 0.0F;
+        }
+        if (t >= SLIDE_MS) {
+            return 1.0F;
+        }
+        float p = t / (float) SLIDE_MS;
+        // 缓出：前段快、尾段收得慢，看起来像有惯性的机械滑轨
+        return 1.0F - (1.0F - p) * (1.0F - p);
+    }
+
+    /**
+     * 转场时**品牌页**的横向位移（逻辑像素）：0 = 占满屏原位，-W = 已完全滑出到左侧。
+     *
+     * ★★★ 方向别写反（5.9.0 实机："主界面滑出来后又滑回去，卡在 logo"）：
+     * 转场开始时品牌页还在原位（偏移 0），结束时才退到 -W；
+     * 早期版本把 {@code (1 - sp) * W} 当位移，结果 0ms 时品牌页已经在屏外、
+     * 260ms 时反而回到正中 —— 主界面刚出来就被 logo 又顶回去。
+     */
+    public static int logoSlideX(long sinceOnMs) {
+        return -Math.round(slideProgress(sinceOnMs) * (float) W);
+    }
+
+    /**
+     * 转场时**主界面**的横向位移（逻辑像素）：+W = 还在右侧屏外，0 = 已就位。
+     * 它与 {@link #logoSlideX} 之差恒等于 W，两张画片拼接处永远不留缝。
+     */
+    public static int pageSlideX(long sinceOnMs) {
+        return W + logoSlideX(sinceOnMs);
     }
 
     /** 控制台阶段已经吐出多少行（0 .. BOOT_LOG.length） */
     public static int consoleLineCount(long sinceOnMs) {
-        if (sinceOnMs <= BOOT_MS) {
+        if (sinceOnMs < 0L) {
             return 0;
         }
-        long n = (sinceOnMs - BOOT_MS) / CONSOLE_LINE_MS + 1L;
+        long n = sinceOnMs / CONSOLE_LINE_MS + 1L;
         if (n < 0L) {
             return 0;
         }
@@ -309,6 +367,14 @@ public final class ScreenLayout {
      * 配置与自定义屏同一套（遥控器 + GUI 槽位），所以它自己也继承自定义屏。
      */
     public static final int PAGE_LASER = 5;
+    /**
+     * 页面 6：**引爆控制台**（专用于引爆器的吊挂显示器）。
+     *
+     * <p>这一页不看温度 / 稳定度，只看"距离起爆还剩几秒、现在是什么状态"：
+     * 大字倒计时 + 高频闪烁的警示边框 + 起爆流程清单。链接器把 DFC 核心
+     * 接进来之后，屏幕就变成一个挂在墙上的引爆倒计时钟。</p>
+     */
+    public static final int PAGE_DETON = 6;
 
     /**
      * 由"控制器方块是哪一种显示器"决定画哪一页。
@@ -340,6 +406,20 @@ public final class ScreenLayout {
      */
     public static int pageFor(boolean customScreen, boolean componentMonitor, boolean graphScreen,
                               boolean labelScreen, boolean laserScreen) {
+        return pageFor(customScreen, componentMonitor, graphScreen, labelScreen, laserScreen, false);
+    }
+
+    /**
+     * 完整版：再加一个"引爆显示器"参数。
+     *
+     * <p>★ 判定顺序：引爆屏排在最前 —— 它是 {@code BlockDfcScreen} 的直接子类，
+     * 与自定义屏 / 激光屏互不继承，但放在最前能让以后再加子类时不会误判。</p>
+     */
+    public static int pageFor(boolean customScreen, boolean componentMonitor, boolean graphScreen,
+                              boolean labelScreen, boolean laserScreen, boolean detonatorScreen) {
+        if (detonatorScreen) {
+            return PAGE_DETON;
+        }
         if (laserScreen) {
             return PAGE_LASER;
         }

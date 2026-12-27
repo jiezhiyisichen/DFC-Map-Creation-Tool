@@ -1,17 +1,17 @@
 <div align="center">
-  <img src="screenshots/banner.png" width="100%" alt="JiezhiMod 节枝特效工具">
+  <img src="screenshots/banner.png" width="100%" alt="JDFTS-Tools 节枝DFC设施工具系列">
 </div>
 
-<h1 align="center">节枝特效工具 · JiezhiMod</h1>
+<h1 align="center">JDFTS-Tools · 节枝DFC设施工具系列</h1>
 
 <p align="center">
-  <sub>仓库名 <code>DFC-Map-Creation-Tool</code> ｜ 构建产物 <code>jiezhi-1.12.2-dfcmaptools-4.4.jar</code> ｜ 模组 ID <code>jiezhimod</code></sub>
+  <sub>Jiezhi's DFC Facility Toolkit Series（读作 J-D-F-T-S）｜ 仓库名 <code>DFC-Map-Creation-Tool</code> ｜ 构建产物 <code>JDFTS-Tools-1.12.2-5.9.6.jar</code> ｜ 模组 ID <code>jiezhimod</code></sub>
 </p>
 
 <p align="center">
   <a href="https://minecraft.net"><img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-1.12.2-62B47A?style=flat-square"></a>
   <a href="https://files.minecraftforge.net/net/minecraftforge/forge/index_1.12.2.html"><img alt="Forge" src="https://img.shields.io/badge/Forge-14.23.5.2864-5A8DEE?style=flat-square"></a>
-  <img alt="Version" src="https://img.shields.io/badge/版本-5.8.8-FF6BD6?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/版本-5.9.6-FF6BD6?style=flat-square">
   <img alt="Java" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
   <img alt="Side" src="https://img.shields.io/badge/端-客户端%20%2B%20服务端-FFC55C?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/许可证-署名·非商业-94E2BE?style=flat-square">
@@ -281,6 +281,45 @@
 > **单位说明**：DFC 的能量单位是 **SPK**（不是 HE）。面板口径与作者自己的 CoreGUI 完全一致：`Contained Energy` = 原始值 × 1000 + `SPK`，`Expelling Energy` 同族。
 
 ---
+
+## ☢ 引爆系统（v5.9.6）
+
+### 引爆显示器（吊挂）
+与 DFC 显示器**同一套 4×3 吊装外壳**，只画第 7 页 —— 这一页不显示温度 / 稳定度，
+只回答一个问题：**还差几秒爆**。
+
+```
+// JDFTS 引爆控制台 //                          ARMED
+                 距 起 爆
+        ██████████████████████
+        ██   00 : 09          ██      ← 大字倒计时（最后 10 秒整块反色闪）
+        ██████████████████████
+                    .3
+           DETONATION IN PROGRESS
+  ▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░░      ← 引信条（随剩余秒数收缩）
+           立即撤离 · 掩体无效
+```
+
+- 外框是黄黑危险斜纹，会缓慢流动；
+- 未接入时显示"未接入 + 用激光链接器绑定 DFC 核心"；
+- 待命时是琥珀色呼吸环 + "待命 / STANDBY"，不闪、不吵。
+
+**绑定**：激光链接器 → 蹲下右键 **DFC 核心**（记录）→ 蹲下右键**本屏**。
+（也可以先记核心再记别的，绑定只取第一台。）
+
+### 引爆终端（2×2×1 台机）
+屏幕 1.5×1.5 居前，后面一截是支架；整机占 2×2×1。
+
+| 操作 | 效果 |
+|---|---|
+| **蹲下右键** | 开关机。关机后屏幕全黑、界面不可用 |
+| **右键** | 开界面：状态 / 充能条 / 倒计时 / 密码盘 / 起爆按钮 |
+
+- **密码**：首次使用输入 4~6 位数字即设为密码；之后必须先输入密码授权（5 分钟有效）才能起爆。
+- **起爆**：只是替玩家按下引爆器的开关（`isOn`），**引爆器仍需充满 5×10¹² 能量**，原始机制不变。
+- **绑定**：激光链接器 → 蹲下右键**引爆器**（记录）→ 蹲下右键**本机**。
+
+> 密码比对、授权、起爆判定全部在服务端完成，客户端只拿"能不能按"的显示状态。
 
 ## 🎒 物品：三种线圈 + 喷气背包 + DFC 遥控器
 

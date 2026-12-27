@@ -38,6 +38,8 @@ public class CommonProxy implements IGuiHandler {
     public static final int GUI_ALARM_COLOR = 7;
     /** 警报灯开关控制器的转速界面（右键方块打开，v5.8.5） */
     public static final int GUI_ALARM_SWITCH = 8;
+    /** 引爆终端界面（右键 2x2x1 终端打开，v5.9.0） */
+    public static final int GUI_DETONATOR_TERMINAL = 9;
 
     public void preInit() {
         // 服务端/通用侧无需注册客户端渲染事件
@@ -82,6 +84,14 @@ public class CommonProxy implements IGuiHandler {
             if (te instanceof com.jiezhimod.block.TileAlarmColor) {
                 return new com.jiezhimod.block.ContainerAlarmColor(
                         player.inventory, (com.jiezhimod.block.TileAlarmColor) te);
+            }
+            return null;
+        }
+        if (id == GUI_DETONATOR_TERMINAL) {
+            TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
+            if (te instanceof com.jiezhimod.block.TileDetonatorTerminal) {
+                return new com.jiezhimod.block.ContainerDetonatorTerminal(
+                        player.inventory, (com.jiezhimod.block.TileDetonatorTerminal) te);
             }
             return null;
         }

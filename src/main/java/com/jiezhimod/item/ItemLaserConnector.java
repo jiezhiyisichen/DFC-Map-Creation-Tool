@@ -103,8 +103,73 @@ public class ItemLaserConnector extends Item {
             return EnumActionResult.SUCCESS;
         }
 
-        // B. 蹲下右键一台激光 = 记录
-        TileEntity dev = DfcBridge.findDeviceAt(world, pos, DEVICE_SCAN_RADIUS);
+        // A2. 蹲下右键**引爆显示器** = 把记录里的第一台设备绑成它的数据源。
+        //     引爆屏不需要 4 个槽位；它要么记 DFC 核心、要么记**引爆器**
+        //     （CoreDetonatorTE）。bindSource 认引爆器后自己顺着它解析对准的核心。
+        com.jiezhimod.block.TileDfcScreen det = detonatorScreenAt(world, pos);
+        if (det != null) {
+            if (deviceCount(stack) <= 0) {
+                player.sendStatusMessage(new TextComponentString(
+                        TextFormatting.AQUA + "[jiezhimod] " + TextFormatting.RESET
+                                + TextFormatting.YELLOW
+                                + "链接器里还没记录设备。蹲下右键 DFC 核心或引爆器先记下来。"), false);
+                return EnumActionResult.SUCCESS;
+            }
+            BlockPos src = deviceAt(stack, 0);
+            int dim = deviceDim(stack, 0);
+            if (src == null) {
+                player.sendStatusMessage(new TextComponentString(
+                        TextFormatting.AQUA + "[jiezhimod] " + TextFormatting.RESET
+                                + TextFormatting.RED + "记录已损坏，请重新记录。"), false);
+                return EnumActionResult.SUCCESS;
+            }
+            if (dim != world.provider.getDimension()) {
+                player.sendStatusMessage(new TextComponentString(
+                        TextFormatting.AQUA + "[jiezhimod] " + TextFormatting.RESET
+                                + TextFormatting.RED + "记录的设备不在此维度。"), false);
+                return EnumActionResult.SUCCESS;
+            }
+            det.bindSource(src, player);
+            return EnumActionResult.SUCCESS;
+        }
+
+        // A3. 蹲下右键**引爆终端** = 把记录里的第一台设备绑成它的引爆器。
+        //     终端要的是 CoreDetonatorTE（谁会去按那个开关）；引爆显示器同样记引爆器，
+        //     由屏自己顺着引爆器解析它对准的核心。
+        BlockPos termPos = com.jiezhimod.block.BlockDetonatorTerminal.findController(world, pos);
+        TileEntity termTe = termPos == null ? null : world.getTileEntity(termPos);
+        if (termTe instanceof com.jiezhimod.block.TileDetonatorTerminal) {
+            if (deviceCount(stack) <= 0) {
+                player.sendStatusMessage(new TextComponentString(
+                        TextFormatting.AQUA + "[JDFTS] " + TextFormatting.RESET
+                                + TextFormatting.YELLOW
+                                + "链接器里还没记录设备。蹲下右键引爆器先记下来。"), false);
+                return EnumActionResult.SUCCESS;
+            }
+            BlockPos src = deviceAt(stack, 0);
+            if (src == null || deviceDim(stack, 0) != world.provider.getDimension()) {
+                player.sendStatusMessage(new TextComponentString(
+                        TextFormatting.AQUA + "[JDFTS] " + TextFormatting.RESET
+                                + TextFormatting.RED + "记录无效或不在当前维度。"), false);
+                return EnumActionResult.SUCCESS;
+            }
+            ((com.jiezhimod.block.TileDetonatorTerminal) termTe).bindDetonator(src);
+            player.sendStatusMessage(new TextComponentString(
+                    TextFormatting.AQUA + "[JDFTS] " + TextFormatting.RESET
+                            + TextFormatting.GREEN + "已接入引爆器 " + src.getX() + " "
+                            + src.getY() + " " + src.getZ()), false);
+            return EnumActionResult.SUCCESS;
+        }
+
+        // B. 蹲下右键一台激光 = 记录。
+        //    ★ DFC 核心 / 引爆器不一定被 DfcBridge.isDevice 认成"激光设备"
+        //      （判据是罐 / 电量 / 涡轮），但引爆屏要的是核心、终端要的是引爆器 ——
+        //      所以先直接看手里点到的这一格，认类名，再退回按设备扫描。
+        TileEntity direct = com.jiezhimod.dfc.DfcBridge.resolveProxy(world.getTileEntity(pos));
+        String dcn = direct == null ? "" : direct.getClass().getName();
+        TileEntity dev = (dcn.endsWith("TileEntityCore") || dcn.endsWith("CoreDetonatorTE"))
+                ? direct
+                : DfcBridge.findDeviceAt(world, pos, DEVICE_SCAN_RADIUS);
         if (dev != null) {
             BlockPos dpos = dev.getPos();
             int kind = DfcBridge.laserKind(dev);
@@ -158,6 +223,26 @@ public class ItemLaserConnector extends Item {
         }
         TileEntity te = world.getTileEntity(cp);
         return te instanceof TileLaserScreen ? (TileLaserScreen) te : null;
+    }
+
+    /**
+     * 点到的那一格（或它所属的多方块）是不是**引爆显示器**。
+     *
+     * <p>引爆屏与核心屏共用 {@link com.jiezhimod.block.TileDfcScreen}，
+     * 所以只能靠**方块类型**分辨 —— 从方块实体上看不出画的是哪一页。</p>
+     */
+    @Nullable
+    private static com.jiezhimod.block.TileDfcScreen detonatorScreenAt(World world, BlockPos pos) {
+        BlockPos cp = ScreenMultiblock.findController(world, pos);
+        if (cp == null) {
+            return null;
+        }
+        if (!(world.getBlockState(cp).getBlock() instanceof com.jiezhimod.block.BlockDfcDetonator)) {
+            return null;
+        }
+        TileEntity te = world.getTileEntity(cp);
+        return te instanceof com.jiezhimod.block.TileDfcScreen
+                ? (com.jiezhimod.block.TileDfcScreen) te : null;
     }
 
     /** 把记录到的设备全部接进屏幕，并回一句人话 */

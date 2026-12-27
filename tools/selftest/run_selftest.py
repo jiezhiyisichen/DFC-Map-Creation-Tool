@@ -219,6 +219,14 @@ def main():
         "assets/jiezhimod/textures/items/dfc_screen.png",
         "assets/jiezhimod/textures/items/dfc_remote.png",
         # 第二块显示器（部件监视器）：blockstate / item model / 图标 缺一个就是紫黑格
+        "assets/jiezhimod/blockstates/detonator_display.json",
+        "assets/jiezhimod/models/item/detonator_display.json",
+        "assets/jiezhimod/textures/items/detonator_display.png",
+        "assets/jiezhimod/blockstates/detonator_terminal.json",
+        "assets/jiezhimod/blockstates/detonator_terminal_panel.json",
+        "assets/jiezhimod/models/item/detonator_terminal.json",
+        "assets/jiezhimod/textures/items/detonator_terminal.png",
+        "assets/jiezhimod/textures/blocks/detonator_terminal_screen.png",
         "assets/jiezhimod/blockstates/dfc_monitor.json",
         "assets/jiezhimod/models/item/dfc_monitor.json",
         "assets/jiezhimod/textures/items/dfc_monitor.png",
@@ -1353,6 +1361,184 @@ def main():
         print("      GUI_ALARM_SWITCH 必须在 CommonProxy 与 ClientProxy 两侧都分发")
         return 1
 
+    # ==================== v5.9.0：引爆显示器 + 引爆终端 ====================
+    # 第 7 页（引爆页）必须由**方块类型**判定，且排在所有子类判定之前
+    _lay = _strip_java_comments(_src("com/jiezhimod/dfc/ScreenLayout.java"))
+    if "PAGE_DETON" not in _lay or "detonatorScreen" not in _lay:
+        print("      ScreenLayout: 缺少 PAGE_DETON / detonatorScreen 判定")
+        return 1
+    # ==================== v5.9.2：引爆真正作用到核心 + 密码跟随引爆器 + 方屏动态化 ====================
+    _link = _strip_java_comments(_src("com/jiezhimod/terminal/DetonatorLink.java"))
+    for _need in ("setDetonationOnCore", "checkCode", "setCodeIfEmpty", "hasCode"):
+        if _need not in _link:
+            print("      DetonatorLink: 缺少 %s（起爆/密码必须直接作用在引爆器与核心上）" % _need)
+            return 1
+    _tt2 = _strip_java_comments(_src("com/jiezhimod/block/TileDetonatorTerminal.java"))
+    if 'setString("Code"' in _tt2 or "private String code" in _tt2:
+        print("      TileDetonatorTerminal: 又自己存密码了 —— 密码必须就是引爆器的 code")
+        return 1
+    for _need in ("DetonatorLink.checkCode", "DetonatorLink.setCodeIfEmpty", "setDetonationOnCore"):
+        if _need not in _tt2:
+            print("      TileDetonatorTerminal: 缺少 %s" % _need)
+            return 1
+    _tds2 = _strip_java_comments(_src("com/jiezhimod/block/TileDfcScreen.java"))
+    if "DetonatorLink.isDetonator" not in _tds2 or "detonatorPos" not in _tds2:
+        print("      TileDfcScreen: 引爆显示器必须记录引爆器坐标并顺着它解析核心")
+        return 1
+    _rtd2 = _strip_java_comments(_src("com/jiezhimod/client/render/RenderDetonatorTerminal.java"))
+    if "TerminalCanvas" not in _rtd2 or "canvas.texture()" not in _rtd2:
+        print("      RenderDetonatorTerminal: 方屏必须走动态 TerminalCanvas，不能还是静态贴图")
+        return 1
+    _tc = _src("com/jiezhimod/client/render/TerminalCanvas.java")
+    if "[    0.000000]" not in _tc or "[  OK  ]" not in _tc or "BOOT_LOG" not in _tc:
+        print("      TerminalCanvas: 缺少 Linux 风格开机命令行（BOOT_LOG / [  OK  ]）")
+        return 1
+    if "SS = 2" not in _tc:
+        print("      TerminalCanvas: 分辨率必须比旧静态贴图高（逻辑 256 × SS=2 = 512）")
+        return 1
+    print("      detonator arm wired to core.setDetonation + code follows detonator + dynamic 512px terminal canvas")
+
+    # ==================== v5.9.3：机身实心有厚度 + 密码不限位数 + 终端 GUI 不重叠 ====================
+    _rds3 = _strip_java_comments(_src("com/jiezhimod/client/dfc/RenderDfcScreen.java"))
+    if "Z_CORE_F" not in _rds3 or "Z_BODY_B" not in _rds3 or "Z_BACK_P" not in _rds3:
+        print("      RenderDfcScreen: 机身必须是一整块实心体（Z_CORE_F..Z_BODY_B + 内嵌背板）")
+        return 1
+    if "box(buf, -OX, -OY, Z_CORE_F, OX, OY, Z_BODY_B, C_FRAME)" not in _rds3:
+        print("      RenderDfcScreen: 实心机身盒（同色 C_FRAME）缺失 —— 侧面会露缝/显空")
+        return 1
+    _tt3 = _strip_java_comments(_src("com/jiezhimod/block/TileDetonatorTerminal.java"))
+    if "CODE_MAX" in _tt3 or "CODE_MAX" in _strip_java_comments(_src("com/jiezhimod/client/gui/GuiDetonatorTerminal.java")):
+        print("      detonator code: 又限制位数上限了 —— 引爆器密码位数无上限，必须一致")
+        return 1
+    if "CODE_MIN = 1" not in _tt3:
+        print("      TileDetonatorTerminal: CODE_MIN 必须为 1（非空数字即可，与引爆器 keypad 一致）")
+        return 1
+    _gd3 = _strip_java_comments(_src("com/jiezhimod/client/gui/GuiDetonatorTerminal.java"))
+    _nums = {}
+    for _k in ("W", "H", "INPUT_Y", "INPUT_H", "KEYPAD_TOP", "KEY_STEP_Y", "KEY_H",
+               "RIGHT_HINT_Y", "BUTTON_Y", "BUTTON_H", "LEFT_HINT_Y", "FOOTER_Y", "RIGHT_X"):
+        _m = re.search(r"public static final int " + _k + r"\s*=\s*([^;]+);", _gd3)
+        if not _m:
+            print("      GuiDetonatorTerminal: 缺少版面常量 %s" % _k)
+            return 1
+        _expr = _m.group(1).replace("H", str(204)).strip()
+        _nums[_k] = eval(_expr)
+    if not (_nums["INPUT_Y"] + _nums["INPUT_H"] < _nums["KEYPAD_TOP"]):
+        print("      GuiDetonatorTerminal: 密码输入条与键盘第一排重叠")
+        return 1
+    _pad_bottom = _nums["KEYPAD_TOP"] + 3 * _nums["KEY_STEP_Y"] + _nums["KEY_H"]
+    if not (_pad_bottom < _nums["RIGHT_HINT_Y"] < _nums["FOOTER_Y"]):
+        print("      GuiDetonatorTerminal: 键盘/右栏提示/底部消息纵向重叠")
+        return 1
+    if not (_nums["BUTTON_Y"] + _nums["BUTTON_H"] < _nums["LEFT_HINT_Y"] < _nums["FOOTER_Y"]):
+        print("      GuiDetonatorTerminal: 起爆按钮/左栏提示/底部消息纵向重叠")
+        return 1
+    if _nums["RIGHT_X"] + 2 * 40 + _nums["W"] * 0 + _nums["RIGHT_X"] * 0 + 36 > _nums["W"] - 10:
+        print("      GuiDetonatorTerminal: 密码键盘超出右边界")
+        return 1
+    print("      solid slab body + unlimited-length detonator code + non-overlapping terminal GUI")
+
+    # ==================== v5.9.4：完整吊装横梁 + 引爆页不弹横幅 + 新 JDFTS 徽标 ====================
+    _sc4 = _strip_java_comments(_src("com/jiezhimod/client/dfc/ScreenCanvas.java"))
+    if "page != PAGE_DETON" not in _sc4:
+        print("      ScreenCanvas: 引爆显示器（PAGE_DETON）必须屏蔽 OverlayBanner 弹窗")
+        return 1
+    if "chevronBar(" not in _sc4 or "fillPoly(" not in _sc4 or "ovalStroke(cx - 30, 32, 60, 60" in _sc4:
+        print("      ScreenCanvas.drawLogo: 品牌页必须换成方块视窗徽标（切角方框 + 尖头横杠 + JDFTS）")
+        return 1
+    _rds4 = _strip_java_comments(_src("com/jiezhimod/client/dfc/RenderDfcScreen.java"))
+    _hg_start = _rds4.find("private void drawHanger()")
+    _hg_end = _rds4.find("private void drawShell(", _hg_start)
+    _hg = _rds4[_hg_start:_hg_end] if _hg_start >= 0 and _hg_end > _hg_start else ""
+    for _need in ("1.55F", "1.46F", "1.52F"):
+        if _need not in _hg:
+            print("      RenderDfcScreen.drawHanger: 缺少整条安装板/包顶横梁/端盖（%s）" % _need)
+            return 1
+    print("      full-width hanger rail + no detonator popup + new JDFTS badge logo")
+
+    # ==================== v5.9.5：终端存档/同步修复 + 终端厚机身 ====================
+    _tt5 = _strip_java_comments(_src("com/jiezhimod/block/TileDetonatorTerminal.java"))
+    _r5s = _tt5.find("public void readFromNBT")
+    _r5e = _tt5.find("public NBTTagCompound writeToNBT", _r5s)
+    _r5 = _tt5[_r5s:_r5e] if _r5s >= 0 else ""
+    for _need in ('c.getBoolean("Linked")', 'c.getBoolean("CodeSet")', 'c.getLong("Charge")',
+                  'c.getBoolean("Armed")', 'c.getBoolean("CoreDet")'):
+        if _need not in _r5:
+            print("      TileDetonatorTerminal.readFromNBT: 必须读回同步字段 %s（否则重进显示未接入）" % _need)
+            return 1
+    if 'c.setInteger("DetX"' not in _tt5 or 'c.hasKey("DetX")' not in _r5:
+        print("      TileDetonatorTerminal: 引爆器坐标必须落盘 DetX 并读回")
+        return 1
+    if "resyncTimer" not in _tt5:
+        print("      TileDetonatorTerminal: 缺少周期性补发（resyncTimer）兜底")
+        return 1
+    _rtd5 = _strip_java_comments(_src("com/jiezhimod/client/render/RenderDetonatorTerminal.java"))
+    if "Z_CORE_B" not in _rtd5 or "Z_BACK_P" not in _rtd5:
+        print("      RenderDetonatorTerminal: 机身必须是实心厚体（Z_CORE_F..Z_CORE_B + 内嵌背板 + 电子仓）")
+        return 1
+    if "box(buf, -PX, PY0, Z_CORE_F, PX, PY1, Z_CORE_B, C_FRAME)" not in _rtd5:
+        print("      RenderDetonatorTerminal: 实心同色机身盒缺失 —— 侧面又会变成薄刀刃")
+        return 1
+    print("      detonator terminal NBT sync fix + solid thick terminal housing")
+
+    # ==================== v5.9.6：box() 顶/底面绕序（背面剔除会让顶面消失） ====================
+    for _rel in ("com/jiezhimod/client/dfc/RenderDfcScreen.java",
+                 "com/jiezhimod/client/render/RenderDetonatorTerminal.java"):
+        _bx = _strip_java_comments(_src(_rel))
+        _bs = _bx.find("private static void box(")
+        _be = _bx.find("\n    }", _bs)
+        _bb = _bx[_bs:_be] if _bs >= 0 else ""
+        _flat = re.sub(r"\s+", " ", _bb)
+        _good = ("v(buf, x0, y0, z0, r, g, b, a); v(buf, x1, y0, z0, r, g, b, a); "
+                 "v(buf, x1, y0, z1, r, g, b, a); v(buf, x0, y0, z1, r, g, b, a); "
+                 "v(buf, x0, y1, z1, r, g, b, a); v(buf, x1, y1, z1, r, g, b, a); "
+                 "v(buf, x1, y1, z0, r, g, b, a); v(buf, x0, y1, z0, r, g, b, a);")
+        _bad = ("v(buf, x0, y0, z1, r, g, b, a); v(buf, x1, y0, z1, r, g, b, a); "
+                "v(buf, x1, y0, z0, r, g, b, a); v(buf, x0, y0, z0, r, g, b, a); "
+                "v(buf, x0, y1, z0, r, g, b, a); v(buf, x1, y1, z0, r, g, b, a); "
+                "v(buf, x1, y1, z1, r, g, b, a); v(buf, x0, y1, z1, r, g, b, a);")
+        if _good not in _flat or _bad in _flat:
+            print("      %s: box() 顶/底面绕序反了或缺失（会被背面剔除 → 顶部空一块）" % _rel)
+            return 1
+    print("      box() top/bottom winding fixed (solid body no longer see-through from above)")
+
+    _rd = _strip_java_comments(_src("com/jiezhimod/client/dfc/RenderDfcScreen.java"))
+    if "BlockDfcDetonator" not in _rd:
+        print("      RenderDfcScreen: 没有把 BlockDfcDetonator 传进 pageFor —— 屏会画成核心页")
+        return 1
+    # 终端：两个 createTileEntity 入口都要有（祖先截胡是老坑 #17）
+    _bt = _strip_java_comments(_src("com/jiezhimod/block/BlockDetonatorTerminal.java"))
+    if "createTileEntity" not in _bt or "createNewTileEntity" not in _bt:
+        print("      BlockDetonatorTerminal: createTileEntity 与 createNewTileEntity 必须都覆写")
+        return 1
+    if "shouldRefresh" not in _strip_java_comments(_src("com/jiezhimod/block/TileDetonatorTerminal.java")):
+        print("      TileDetonatorTerminal: 必须覆写 shouldRefresh（否则状态一变就重建 TE）")
+        return 1
+    _cp2 = _strip_java_comments(_src("com/jiezhimod/proxy/CommonProxy.java"))
+    _cl2 = _strip_java_comments(_src("com/jiezhimod/proxy/ClientProxy.java"))
+    if "GUI_DETONATOR_TERMINAL" not in _cp2 or "GUI_DETONATOR_TERMINAL" not in _cl2:
+        print("      GUI_DETONATOR_TERMINAL 必须在两侧都分发，否则界面打不开")
+        return 1
+    if "MessageDetonatorTerminal" not in _strip_java_comments(_src("com/jiezhimod/network/ModNetwork.java")):
+        print("      ModNetwork: MessageDetonatorTerminal 没注册 —— 密码与起爆都不会生效")
+        return 1
+    _mt = _strip_java_comments(_src("com/jiezhimod/network/msg/MessageDetonatorTerminal.java"))
+    if "ServerHandler" not in _mt or "term.arm(player)" not in _mt:
+        print("      MessageDetonatorTerminal: 起爆必须走服务端 arm() —— 客户端说\"我解锁了\"等于没锁")
+        return 1
+    # 防篡改：unlock 是最终 jar 扫描的敏感词。**新写的引爆终端三个类**里不许出现
+    # （老代码里那些会被 ProGuard 改名，不在扫描命中里；新类一旦保留原名就会判红）
+    for _rel in ("com/jiezhimod/block/TileDetonatorTerminal.java",
+                 "com/jiezhimod/block/BlockDetonatorTerminal.java",
+                 "com/jiezhimod/client/gui/GuiDetonatorTerminal.java",
+                 "com/jiezhimod/network/msg/MessageDetonatorTerminal.java",
+                 "com/jiezhimod/terminal/DetonatorLink.java",
+                 "com/jiezhimod/client/render/TerminalCanvas.java"):
+        _txt = _src(_rel).lower()
+        if "unlock" in _txt:
+            print("      %s 里出现了 unlock 明文 —— 防篡改扫描会判红，改用 auth/authorized" % _rel)
+            return 1
+
     _screen = _strip_java_comments(_src("com/jiezhimod/block/TileDfcScreen.java"))
     for _need, _why in (
             ("setTempThresholds", "调试棒改温度阈值必须有服务端校验入口"),
@@ -1509,8 +1695,8 @@ def main():
     _ver = _vm.group(1)
     for _vfile, _needle in (
             ("src/main/java/com/jiezhimod/JiezhiMod.java", 'VERSION = "%s"' % _ver),
-            ("tools/proguard.pro", "jiezhi-1.12.2-dfcmaptools-%s.jar" % _ver),
-            ("tools/seal_inject.py", "jiezhi-1.12.2-dfcmaptools-%s.jar" % _ver)):
+            ("tools/proguard.pro", "JDFTS-Tools-1.12.2-%s.jar" % _ver),
+            ("tools/seal_inject.py", "JDFTS-Tools-1.12.2-%s.jar" % _ver)):
         if _needle not in io.open(os.path.join(ROOT, _vfile), encoding="utf-8").read():
             print("      版本号没有同步到 %s：%s 缺 %s" % (_ver, _vfile, _needle))
             return 1
@@ -1747,6 +1933,53 @@ def main():
         print("      ScreenCanvas: 整帧跳过条件里必须比对 curStage（断电/报错/自检/控制台/主界面）")
         return 1
     print("      repaint fingerprint includes stage (off/fault/boot/console/main)")
+
+    # ---- ★★★ 转场方向 + 最后一帧补画（5.9.0 实机：主界面滑出来后又被 logo 顶回去并卡住）----
+    # ① 位移方向必须走 ScreenLayout.logoSlideX / pageSlideX；
+    #    旧写法 round((1 - sp) * LW) 把方向写反，260ms 时 logo 回正中、主界面反而出屏；
+    # ② 转场结束那一帧 slideProgress == 1，animation 变 false → 整帧被跳过，
+    #    必须靠 lastSliding 补画最后一帧，否则永远停在倒数第二帧（几乎全是 logo）。
+    if "(1.0F - sp) * LW" in canvas_src or "(1.0F - sp) * (float) LW" in canvas_src:
+        print("      ScreenCanvas.drawPageTransition: 位移又写成反方向 (1-sp)*LW 了")
+        return 1
+    if "ScreenLayout.logoSlideX(ms)" not in canvas_src or "ScreenLayout.pageSlideX(ms)" not in canvas_src:
+        print("      ScreenCanvas.drawPageTransition: 转场位移必须取 ScreenLayout.logoSlideX/pageSlideX")
+        return 1
+    if "lastSliding" not in canvas_src:
+        print("      ScreenCanvas: 缺 lastSliding —— 转场结束那一帧会被指纹跳过，卡在 logo")
+        return 1
+    print("      transition direction + final-frame repaint pinned")
+
+    # ---- ★★★ v5.9.1：显示器放置朝向 / 倾斜改按玩家相对位置（不再看视线朝向）----
+    _bds = _strip_java_comments(_src("com/jiezhimod/block/BlockDfcScreen.java"))
+    if "rotationPitch" in _bds:
+        print("      BlockDfcScreen: 还在用 rotationPitch 算倾斜 —— 需求是按玩家与屏幕相对位置算")
+        return 1
+    if "facingTowardPlayer" not in _bds or "tiltTowardPlayer" not in _bds:
+        print("      BlockDfcScreen: 放置必须走 facingTowardPlayer / tiltTowardPlayer")
+        return 1
+    _bdt = _strip_java_comments(_src("com/jiezhimod/block/BlockDetonatorTerminal.java"))
+    if "facingTowardPlayer" not in _bdt:
+        print("      BlockDetonatorTerminal: 放置朝向也要朝向玩家所在位置")
+        return 1
+    _rds_raw = _src("com/jiezhimod/client/dfc/RenderDfcScreen.java")
+    _rds = _strip_java_comments(_rds_raw)
+    if "drawShell(powered)" not in _rds or "Z_GLASS" not in _rds:
+        print("      RenderDfcScreen: 薄板机身（drawShell(powered) / Z_GLASS 分层）缺失")
+        return 1
+    # v5.9.2：禁止再给整机加"前推"位移（会把吊架推离天花板、屏幕变平躺大板），
+    # 屏幕必须绕面板上沿 OY 转；倾角上限 30 度。
+    if "-push" in _rds or "Math.sin(Math.toRadians(tilt))" in _rds:
+        print("      RenderDfcScreen: 又加了 push 前推 —— 吊架会脱离天花板，屏幕甩出占位范围")
+        return 1
+    if "translate(0.0F, OY, 0.0F)" not in _rds or "rotate(-tilt, 1.0F, 0.0F, 0.0F)" not in _rds:
+        print("      RenderDfcScreen: 屏幕必须绕面板上沿 OY 转动（吊架固定不动）")
+        return 1
+    _ss = _strip_java_comments(_src("com/jiezhimod/dfc/ScreenStructure.java"))
+    if "TILT_STEPS = 3" not in _ss:
+        print("      ScreenStructure: 倾角档数必须收回到 3 档（0/15/30），60 度会让面板平躺")
+        return 1
+    print("      placement facing/tilt by player-relative position + thin shell pinned")
 
     print("      stability scale=20 + per-unit normalization + dirty-region repaint/upload")
 

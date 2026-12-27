@@ -49,15 +49,42 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
     private static final int C_BACK = 0xFF3B4148;      // 背板
     private static final int C_FRAME = 0xFF565E67;     // 前框
     private static final int C_FRAME_DARK = 0xFF2A2F35; // 前框内沿（做出厚度感）
-    private static final int C_ARM = 0xFF31373D;       // 吊臂
-    private static final int C_MOUNT = 0xFF454C53;     // 顶部法兰 / 转轴座
-    private static final int C_HINGE = 0xFF5B636C;     // 转轴亮边
+    private static final int C_ARM = 0xFF2B3036;       // 吊臂 / 细杆
+    private static final int C_MOUNT = 0xFF3F464E;     // 顶部法兰 / 转轴座
+    private static final int C_HINGE = 0xFF6E7781;     // 转轴亮边
+    private static final int C_BUMP = 0xFF23282E;      // 背部中央电子仓
+    private static final int C_GLASS = 0xFF030507;     // 屏幕黑玻璃衬底
+    private static final int C_HI = 0xFF8A949E;        // 顶部高光棱线
+    private static final int C_SLOT = 0xFF12161A;      // 散热槽
+    private static final int C_LED_ON = 0xFF5CE1FF;    // 电源灯（开机）
+    private static final int C_LED_OFF = 0xFF4A1F24;   // 电源灯（关机）
 
     private static final float HW = ScreenStructure.COLS / 2.0F;   // 半宽 2 格
     private static final float HH = ScreenStructure.ROWS / 2.0F;   // 半高 1.5 格
-    private static final float T = 0.075F;                // 半厚
-    private static final float BEZEL = 0.10F;             // 边框宽度
-    private static final float GAP = 0.012F;              // 四周留白，避免与相邻方块面重面闪烁
+
+    // ==================== 实心薄板机身（v5.9.3 重做） ====================
+    //
+    // 上一版把机身压到 0.105 格厚，而且"前框 + 背壳"是两段不同颜色的薄片拼的，
+    // 从侧面/顶边看只有 1~2 像素厚、还能看到拼缝，像一张纸板/中间是空的。
+    // 现在按真实液晶显示器做：
+    //   屏幕玻璃 (-0.066) → 窄前框 (-0.070..-0.060) → **整块实心机身** (-0.060..+0.070，同一色)
+    //   → 背部内嵌深色背板 (+0.070..+0.074，四周留 0.04 金属边) → 背部中央电子仓 (+0.074..+0.100)
+    // 总厚 0.170 格（主板 0.14），四边/顶/底是一整块闭合金属体，没有夹层、没有空腔。
+    /** 面板外沿（比占用格小 0.12，顶部留出可见的吊架颈；底部居中同样留 0.12） */
+    private static final float OX = ScreenStructure.PANEL_HALF_W;
+    private static final float OY = ScreenStructure.PANEL_HALF_H;
+    /** 窄边框宽度（屏幕内沿到外沿） */
+    private static final float BEZEL = 0.08F;
+    /** 屏幕（玻璃）平面 z：位于前框之后、机身之前 */
+    private static final float Z_GLASS = -0.066F;
+    /** 前框正面（面板最前） */
+    private static final float Z_FRAME_F = -0.070F;
+    /** 实心机身前面（= 前框背面） / 后面 */
+    private static final float Z_CORE_F = -0.060F;
+    private static final float Z_BODY_B = 0.070F;
+    /** 背部内嵌背板 / 电子仓后面 */
+    private static final float Z_BACK_P = 0.074F;
+    private static final float Z_BUMP_B = 0.100F;
 
     @Override
     public void render(TileDfcScreen te, double x, double y, double z,
@@ -83,7 +110,8 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
                 ctrl instanceof BlockDfcMonitor,
                 ctrl instanceof com.jiezhimod.block.BlockDfcGraph,
                 ctrl instanceof com.jiezhimod.block.BlockDfcLabel,
-                ctrl instanceof com.jiezhimod.block.BlockDfcLaser);
+                ctrl instanceof com.jiezhimod.block.BlockDfcLaser,
+                ctrl instanceof com.jiezhimod.block.BlockDfcDetonator);
         // 【熔毁报错页】核心开始炸（坍缩度离开 0）时整屏改画 301，4 秒后自动重启。
         // 优先级最高：报错页连开机自检都盖掉 —— 屏幕"已经坏了"，还在画进度条就不像了。
         // 只有开着的屏才推进这段状态机（关着的屏本来就什么都不显示）。
@@ -112,22 +140,20 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
         GlStateManager.translate(x + anchor[0], y + anchor[1], z + anchor[2]);
         GlStateManager.rotate(ScreenStructure.yawOf(facing), 0.0F, 1.0F, 0.0F);
 
-        // 前推量随倾角自适应。这样等价于"屏幕绕自己的几何中心倾斜"：
-        // 0 度时屏幕正好落在占位平面上，30 度时上下缘各让开 0.75 格，怎么转都不会
-        // 整块插进背后的方块里。顶边的位移也被下面的吊架宽度吸收，看不出接缝。
-        float push = HH * (float) Math.sin(Math.toRadians(tilt));
-        GlStateManager.translate(0.0F, 0.0F, -push);
-
-        // 吊架固定不动：它整个位于转轴之上，始终稳稳连着天花板
+        // 【v5.9.2 修】吊架永远固定在原地，贴着天花板；
+        // 屏幕只绕**自己的上沿**（y = OY，正好在铰链梁里）下倾 —— 顶边不离开吊架，
+        // 不会出现"吊架飘在天花板上、屏幕在下面斜躺着"的脱节。
+        // 旧版有一句 translate(0,0,-HH*sinθ) 想把屏整体往前推，结果把吊架也一起推离了
+        // 天花板，还让 60° 的屏伸出两块多格，看起来像一块平躺的大板子。
         drawHanger();
 
-        // 屏幕绕**顶边**下倾。负号是关键 —— 见 ScreenStructure.rotateX 的说明：
+        // 屏幕绕**上沿**（铰链轴 y = OY）下倾。负号是关键 —— 见 ScreenStructure.rotateX 的说明：
         // rotate(+tilt) 会让屏幕仰望天花板，站在下面的玩家只能看到背壳。
-        GlStateManager.translate(0.0F, HH, 0.0F);
+        GlStateManager.translate(0.0F, OY, 0.0F);
         GlStateManager.rotate(-tilt, 1.0F, 0.0F, 0.0F);
-        GlStateManager.translate(0.0F, -HH, 0.0F);
+        GlStateManager.translate(0.0F, -OY, 0.0F);
 
-        drawShell();
+        drawShell(powered);
         drawPanel(canvas);
 
         GlStateManager.popAttrib();
@@ -137,11 +163,13 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
     // ==================== 吊架 ====================
 
     /**
-     * 天花板吊装支架。全部几何位于 y > HH（旋转轴）之上，
-     * 所以倾角怎么变都不会插进屏幕里。
+     * 吊装支架（v5.9.4 重做）：整条天花板安装板 + 三个吊臂 + 整条包住屏顶的铰链横梁。
      *
-     * 自上而下：法兰盘（贴天花板）-> 两根吊臂 -> 转轴座（横向圆管）
-     * 再加两颗外露的铰链台，做出"能调角度"的机械感。
+     * <p>横梁前后都包住面板上沿（z -0.080..+0.082，y OY-0.055..OY+0.040），
+     * 旋转轴 y = OY 正好在梁内 —— 无论倾角多少，屏顶都藏在横梁里，不会露缝/悬空。</p>
+     *
+     * <p>面板顶部 y = +OY（1.38）比天花板（HH=1.5）低 0.12 格，这段由吊臂填充；
+     * 所有几何 y 在 OY-0.062..HH+0.002 之间，不会插进天花板。</p>
      */
     private void drawHanger() {
         Tessellator tess = Tessellator.getInstance();
@@ -150,65 +178,101 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
         GlStateManager.disableTexture2D();
         GlStateManager.disableLighting();
         GlStateManager.disableBlend();
-
         buf.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
 
-        // 注意这里已经在前推变换之后：屏幕面就落在 z = 0 上。
-        // 另外本地 y = +HH 正好是 part 0 格子的上边缘（= 天花板下表面），
-        // 所以 y 越过 HH 的部分就是"埋进天花板"，正是吊装该有的观感。
-        // 整个吊架都位于转轴之上，永远不动；屏幕绕 y = HH 那条轴线摆动，两者严丝合缝。
+        // 【v5.9.4 吊装结构重做】旧版是"中间一小段铰链梁 + 两根细杆"，只盖住屏顶 43% 的宽度，
+        // 从下面/侧面看屏顶两边悬空、中间一颗小方块，像零件散架。
+        // 现在做成完整的吊装横梁：整条包住屏顶的铰链横梁 + 三个吊臂 + 贴天花板的整条安装板。
 
-        // 夹钳状的铰链座：横贯屏幕顶端，把它整个"咬"住
-        box(buf, -1.35F, HH - 0.08F, -0.22F, 1.35F, HH + 0.10F, 0.30F, C_HINGE);
-        // 两端各一个铰链台，做出"能调角度"的机械感
-        box(buf, -1.48F, HH - 0.06F, -0.16F, -1.28F, HH + 0.20F, 0.22F, C_MOUNT);
-        box(buf, 1.28F, HH - 0.06F, -0.16F, 1.48F, HH + 0.20F, 0.22F, C_MOUNT);
+        // 1) 整条铰链横梁：包住面板上沿（前后都包，旋转轴藏在梁里 → 任何倾角都不露缝）
+        box(buf, -1.46F, OY - 0.055F, -0.080F, 1.46F, OY + 0.040F, 0.082F, C_MOUNT);
+        // 横梁正面的亮色棱线 + 下沿暗线（做出金属横梁的层次）
+        box(buf, -1.42F, OY - 0.044F, -0.0825F, 1.42F, OY - 0.032F, -0.079F, C_HI);
+        box(buf, -1.42F, OY - 0.055F, -0.082F, 1.42F, OY - 0.048F, 0.080F, C_ARM);
+        // 横梁两端端盖（稍粗一圈）
+        box(buf, -1.52F, OY - 0.062F, -0.086F, -1.46F, OY + 0.048F, 0.088F, C_HINGE);
+        box(buf, 1.46F, OY - 0.062F, -0.086F, 1.52F, OY + 0.048F, 0.088F, C_HINGE);
 
-        // 两根短吊柱，向上插进天花板
-        box(buf, -1.00F, HH + 0.08F, -0.09F, -0.88F, HH + 0.46F, 0.09F, C_ARM);
-        box(buf, 0.88F, HH + 0.08F, -0.09F, 1.00F, HH + 0.46F, 0.09F, C_ARM);
+        // 2) 三个吊臂：左 / 中 / 右，把横梁吊到天花板安装板
+        for (int i = -1; i <= 1; i++) {
+            float ax = i * 1.18F;
+            box(buf, ax - 0.065F, OY + 0.035F, -0.052F, ax + 0.065F, HH - 0.026F, 0.070F, C_ARM);
+            // 吊臂前棱高光
+            box(buf, ax - 0.016F, OY + 0.035F, -0.055F, ax + 0.016F, HH - 0.026F, -0.050F, C_HINGE);
+        }
 
-        // 天花板法兰：宽扁的一块，视觉上"吃"进天花板
-        box(buf, -1.50F, HH + 0.36F, -0.28F, 1.50F, HH + 0.46F, 0.28F, C_MOUNT);
-        // 法兰下方两颗外露的螺栓头
-        box(buf, -1.30F, HH + 0.28F, -0.09F, -1.18F, HH + 0.36F, 0.09F, C_HINGE);
-        box(buf, 1.18F, HH + 0.28F, -0.09F, 1.30F, HH + 0.36F, 0.09F, C_HINGE);
+        // 3) 天花板安装板：整条贴着天花板下表面（y 到 HH 为止，不插进天花板）
+        box(buf, -1.55F, HH - 0.030F, -0.110F, 1.55F, HH + 0.002F, 0.170F, C_MOUNT);
+        box(buf, -1.50F, HH - 0.036F, -0.080F, 1.50F, HH - 0.028F, 0.140F, C_HINGE);
+        // 安装板前沿一条细高光
+        box(buf, -1.52F, HH - 0.026F, -0.112F, 1.52F, HH - 0.016F, -0.108F, C_HI);
+        // 安装板上的四颗螺栓
+        for (int i = -1; i <= 1; i += 2) {
+            box(buf, i * 1.36F - 0.035F, HH - 0.058F, -0.060F, i * 1.36F + 0.035F, HH - 0.030F, 0.010F, C_HINGE);
+            box(buf, i * 0.60F - 0.035F, HH - 0.058F, -0.060F, i * 0.60F + 0.035F, HH - 0.030F, 0.010F, C_HINGE);
+        }
 
         tess.draw();
     }
 
     // ==================== 外壳 ====================
 
-    private void drawShell() {
+    /**
+     * 薄板机身：主体背壳 + 背部中央电子仓 + 前框四边 + 顶部高光棱 + 电源灯 + 黑玻璃衬底。
+     * 每层 z 严格错开（≥0.002），不存在共面闪烁；机身是闭合的，没有"内腔"可看穿。
+     */
+    private void drawShell(boolean powered) {
         Tessellator tess = Tessellator.getInstance();
         BufferBuilder buf = tess.getBuffer();
 
         GlStateManager.disableTexture2D();
         GlStateManager.disableLighting();
         GlStateManager.disableBlend();
-
         buf.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
 
-        float e = GAP;
-        float x0 = -HW + e;
-        float x1 = HW - e;
-        float y0 = -HH + e;
-        float y1 = HH - e;
+        // 1) 实心机身：一整块闭合金属体（四个侧面、顶面、底面都是同一个颜色 → 厚度可见、没有夹层感）
+        box(buf, -OX, -OY, Z_CORE_F, OX, OY, Z_BODY_B, C_FRAME);
 
-        // 背板：比正面略小一圈，做出"面板嵌在壳里"的层次
-        box(buf, x0 + 0.02F, y0 + 0.02F, T, x1 - 0.02F, y1 - 0.02F, T + 0.05F, C_BACK);
+        // 2) 窄前框四边（比机身前面再向前 0.01，屏幕嵌在框里）
+        float ix = OX - BEZEL;
+        float iy = OY - BEZEL;
+        box(buf, -OX, -OY, Z_FRAME_F, OX, -iy, Z_CORE_F, C_FRAME);   // 下
+        box(buf, -OX, iy, Z_FRAME_F, OX, OY, Z_CORE_F, C_FRAME);     // 上
+        box(buf, -OX, -iy, Z_FRAME_F, -ix, iy, Z_CORE_F, C_FRAME);   // 左
+        box(buf, ix, -iy, Z_FRAME_F, OX, iy, Z_CORE_F, C_FRAME);     // 右
+        // 前框内沿暗缝（四边各一条，做出"屏幕嵌在框里"的层差）
+        float k = 0.006F;
+        box(buf, -ix - k, -iy - k, Z_FRAME_F - 0.0015F, ix + k, -iy, Z_FRAME_F + 0.004F, C_FRAME_DARK);
+        box(buf, -ix - k, iy, Z_FRAME_F - 0.0015F, ix + k, iy + k, Z_FRAME_F + 0.004F, C_FRAME_DARK);
+        box(buf, -ix - k, -iy, Z_FRAME_F - 0.0015F, -ix, iy, Z_FRAME_F + 0.004F, C_FRAME_DARK);
+        box(buf, ix, -iy, Z_FRAME_F - 0.0015F, ix + k, iy, Z_FRAME_F + 0.004F, C_FRAME_DARK);
 
-        // 前框四条边（沿用的是"正面比背板更亮/更深"的层次做法）
-        float zf = -T - 0.010F;   // 前框最前面
-        float zb = T;
+        // 3) 黑玻璃衬底：填满屏幕后方（比可视区大 0.004），把屏幕与机身隔开
+        box(buf, -ix - 0.004F, -iy - 0.004F, Z_GLASS + 0.002F,
+                ix + 0.004F, iy + 0.004F, Z_CORE_F, C_GLASS);
 
-        box(buf, x0, y0, zf, x1, y0 + BEZEL, zb, C_FRAME);            // 下
-        box(buf, x0, y1 - BEZEL, zf, x1, y1, zb, C_FRAME);            // 上
-        box(buf, x0, y0 + BEZEL, zf, x0 + BEZEL, y1 - BEZEL, zb, C_FRAME);  // 左
-        box(buf, x1 - BEZEL, y0 + BEZEL, zf, x1, y1 - BEZEL, zb, C_FRAME);  // 右
-        // 面板与框之间的阴影缝
-        box(buf, x0 + BEZEL - 0.014F, y0 + BEZEL - 0.014F, -T + 0.004F,
-                x1 - BEZEL + 0.014F, y1 - BEZEL + 0.014F, -T + 0.011F, C_FRAME_DARK);
+        // 4) 顶部高光棱线（一条细亮边，让平直的顶边有金属倒角的层次）
+        box(buf, -OX + 0.012F, OY - 0.012F, Z_FRAME_F - 0.0018F, OX - 0.012F, OY - 0.003F,
+                Z_FRAME_F + 0.001F, C_HI);
+
+        // 5) 电源指示灯（下边框右侧，一颗小灯：开机青蓝 / 关机暗红）
+        float ledX = ix - 0.16F;
+        float ledY = -OY + 0.034F;
+        box(buf, ledX, ledY, Z_FRAME_F - 0.002F, ledX + 0.050F, ledY + 0.018F,
+                Z_FRAME_F + 0.001F, powered ? C_LED_ON : C_LED_OFF);
+
+        // 6) 背部内嵌背板（四周留一圈金属边），深色，与机身形成层次
+        float m = 0.040F;
+        box(buf, -OX + m, -OY + m, Z_BODY_B, OX - m, OY - m, Z_BACK_P, C_BACK);
+
+        // 7) 背部中央电子仓 + 散热槽
+        float bx = OX * 0.52F;
+        float by = OY * 0.46F;
+        box(buf, -bx, -by, Z_BACK_P, bx, by, Z_BUMP_B, C_BUMP);
+        for (int i = 0; i < 4; i++) {
+            float yy = -0.32F + i * 0.20F;
+            box(buf, -bx * 0.74F, yy, Z_BUMP_B, bx * 0.74F, yy + 0.030F, Z_BUMP_B + 0.0015F, C_SLOT);
+        }
 
         tess.draw();
     }
@@ -222,11 +286,11 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
         Tessellator tess = Tessellator.getInstance();
         BufferBuilder buf = tess.getBuffer();
 
-        float x0 = -HW + GAP + BEZEL;
-        float x1 = HW - GAP - BEZEL;
-        float y0 = -HH + GAP + BEZEL;
-        float y1 = HH - GAP - BEZEL;
-        float zf = -T - 0.003F;   // 略在边框之内，避免与边框共面闪烁
+        float x0 = -(OX - BEZEL);
+        float x1 = OX - BEZEL;
+        float y0 = -(OY - BEZEL);
+        float y1 = OY - BEZEL;
+        float zf = Z_GLASS;   // 嵌在前框之内、黑玻璃之前（前框 -0.070，玻璃 -0.065）
 
         GlStateManager.enableTexture2D();
         // 屏幕是自发光的：关掉光照，让面板在暗处也清清楚楚
@@ -291,12 +355,12 @@ public class RenderDfcScreen extends TileEntitySpecialRenderer<TileDfcScreen> {
         // +X
         v(buf, x1, y0, z1, r, g, b, a); v(buf, x1, y0, z0, r, g, b, a);
         v(buf, x1, y1, z0, r, g, b, a); v(buf, x1, y1, z1, r, g, b, a);
-        // -Y
-        v(buf, x0, y0, z1, r, g, b, a); v(buf, x1, y0, z1, r, g, b, a);
-        v(buf, x1, y0, z0, r, g, b, a); v(buf, x0, y0, z0, r, g, b, a);
+        // -Y（v5.9.6 修：原先顶/底面绕序写反，从上方看顶面被背面剔除 → 像"空了一块"）
+        v(buf, x0, y0, z0, r, g, b, a); v(buf, x1, y0, z0, r, g, b, a);
+        v(buf, x1, y0, z1, r, g, b, a); v(buf, x0, y0, z1, r, g, b, a);
         // +Y
-        v(buf, x0, y1, z0, r, g, b, a); v(buf, x1, y1, z0, r, g, b, a);
-        v(buf, x1, y1, z1, r, g, b, a); v(buf, x0, y1, z1, r, g, b, a);
+        v(buf, x0, y1, z1, r, g, b, a); v(buf, x1, y1, z1, r, g, b, a);
+        v(buf, x1, y1, z0, r, g, b, a); v(buf, x0, y1, z0, r, g, b, a);
     }
 
     private static void v(BufferBuilder buf, float x, float y, float z,

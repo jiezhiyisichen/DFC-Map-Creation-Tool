@@ -22,8 +22,8 @@ import org.apache.logging.log4j.Logger;
 public class JiezhiMod
 {
     public static final String MODID = "jiezhimod";
-    public static final String NAME = "JiezhiMod";
-    public static final String VERSION = "5.8.8";
+    public static final String NAME = "JDFTS-Tools";
+    public static final String VERSION = "5.9.6";
 
     @Instance(MODID)
     public static JiezhiMod instance;
@@ -79,6 +79,8 @@ public class JiezhiMod
         // getUpdateTag 也走同一条路 —— 客户端永远收不到开机状态，屏幕一黑到底）。
         GameRegistry.registerTileEntity(com.jiezhimod.block.TileDfcScreen.class,
                 new ResourceLocation(MODID, "dfc_screen"));
+        GameRegistry.registerTileEntity(com.jiezhimod.block.TileDetonatorTerminal.class,
+                new ResourceLocation(MODID, "detonator_terminal"));
         // 自定义显示屏的方块实体。**子类也必须单独注册**：
         // TileEntity.getKey(Class) 是按**具体类**查表的，不会顺着继承链找父类的映射，
         // 父类注册过也不顶用。查不到的结果是 writeToNBT 里那句

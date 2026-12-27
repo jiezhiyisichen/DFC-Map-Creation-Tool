@@ -155,6 +155,8 @@ public final class ScreenCanvas {
     public static final int PAGE_LABEL = ScreenLayout.PAGE_LABEL;
     /** 页面 5：激光状态（四台激光 2×2） */
     public static final int PAGE_LASER = ScreenLayout.PAGE_LASER;
+    /** 页面 6：引爆控制台（吊挂引爆显示器专用） */
+    public static final int PAGE_DETON = ScreenLayout.PAGE_DETON;
 
     // ==================== 布局（逻辑坐标，256x192） ====================
     /** 顶栏高度 */
@@ -221,7 +223,7 @@ public final class ScreenCanvas {
     private long lastEventFp = Long.MIN_VALUE;
     private int lastPageFp = -1;
     /**
-     * 上次重绘时所处的界面阶段（{@link ScreenLayout#PHASE_BOOT} / CONSOLE / MAIN，
+     * 上次重绘时所处的界面阶段（{@link ScreenLayout#PHASE_CONSOLE} / PHASE_LOGO / PHASE_MAIN，
      * 断电 = -1，报错页 = -2）。
      *
      * <p>★★★ 这个字段是"屏幕永远停在启动自检 ready"的根因（5.6.3）：
@@ -230,6 +232,15 @@ public final class ScreenCanvas {
      * 整帧被跳过 —— 屏幕上就永远留着自检的最后一帧。必须把阶段并进指纹。</p>
      */
     private int lastPhase = Integer.MIN_VALUE;
+    /**
+     * 上一帧画的时候是否还在转场（{@code slideProgress < 1}）。
+     *
+     * <p>★★★ 转场结束时必须靠它补画最后一帧（5.9.0 实机："滑出来后卡在 logo"）：
+     * 转场动态推进靠 {@code animation}（含 {@code slideProgress < 1}），可最后那一帧
+     * {@code slideProgress} 正好等于 1 —— 此时 animation 变 false、数据/事件/页码/阶段
+     * 全都没变，整帧被当成"没变化"跳过，屏幕就永远停在倒数第二帧（几乎全是 logo）。</p>
+     */
+    private boolean lastSliding;
     private boolean lastOffline;
     private boolean lastAlert;
     /** 核心页七个分区各自的内容指纹，用来只重画真正变了的那一块 */
@@ -343,7 +354,12 @@ public final class ScreenCanvas {
                        long faultElapsedMs) {
         // 覆盖弹窗（熔毁 / 引爆）需要连贯动画，所以有弹窗时把节拍压到 40ms；
         // 没弹窗时仍按各自设定的刷新率走（那是玩家为了省性能调慢的）。
-        int wantOverlay = powered
+        // 【引爆显示器不弹横幅】PAGE_DETON 自己就是全屏倒计时界面（大字倒计时 + 危险斜纹），
+        // 再盖一层"// DFC 核心引爆 //"弹窗纯属重复。其它显示器照旧弹。
+        if (page == PAGE_DETON) {
+            this.overlayKind = OverlayBanner.KIND_NONE;
+        }
+        int wantOverlay = powered && page != PAGE_DETON
                 ? OverlayBanner.decide(data.collapsing, data.detonation, data.linked,
                         data.explosionIn)
                 : OverlayBanner.KIND_NONE;
@@ -358,6 +374,11 @@ public final class ScreenCanvas {
             step = this.mainStepMs;
         }
         if (wantOverlay != OverlayBanner.KIND_NONE || this.overlayKind != OverlayBanner.KIND_NONE) {
+            step = Math.min(step, 40L);
+        }
+        // 转场（logo 左滑出 / 主界面右滑入）必须逐帧推进，否则看起来像卡了三下
+        if (powered && ScreenLayout.phaseAt(sinceOnMs) == ScreenLayout.PHASE_MAIN
+                && ScreenLayout.slideProgress(sinceOnMs) < 1.0F) {
             step = Math.min(step, 40L);
         }
         // 远处的屏看不清细节，按距离再降一档。只在**远离时**放大周期，
@@ -388,10 +409,16 @@ public final class ScreenCanvas {
         // 节流，等于"没新数据也照画一遍 AWT + 上传 1.7MB"，这是多屏卡顿的大头。
         long fp = data == null ? 0L : data.fingerprint();
         long efp = eventsFingerprint(events);
+        // 转场进行中；转场刚结束（上一帧还在滑）也算，好让最后一帧主界面真正画出来
+        boolean sliding = powered && faultElapsedMs < 0L
+                && ScreenLayout.phaseAt(sinceOnMs) == ScreenLayout.PHASE_MAIN
+                && ScreenLayout.slideProgress(sinceOnMs) < 1.0F;
         boolean animation = !powered || faultElapsedMs >= 0L
                 || wantOverlay != OverlayBanner.KIND_NONE
                 || this.overlayKind != OverlayBanner.KIND_NONE
+                || sliding || this.lastSliding
                 || (powered && ScreenLayout.phaseAt(sinceOnMs) != ScreenLayout.PHASE_MAIN)
+                || (powered && ScreenLayout.slideProgress(sinceOnMs) < 1.0F)
                 || page == PAGE_GRAPH;
         if (!animation && this.alert) {
             animation = true;   // 报警闪烁按当前帧相位走，必须跟着刷
@@ -423,7 +450,7 @@ public final class ScreenCanvas {
         }
 
         long bucket = phase / step;
-        if (full && animation && bucket == lastBucket && !pixelDirty) {
+        if (full && animation && bucket == lastBucket && !pixelDirty && !this.lastSliding) {
             return;
         }
         // 【逐帧预算】重绘是纯 CPU 的 AWT 活，而且发生在**渲染线程**上 ——
@@ -443,6 +470,7 @@ public final class ScreenCanvas {
             JiezhiMod.warn("[Screen] {} stage {} -> {}", location, stageName(lastPhase), stageName(curStage));
         }
         lastPhase = curStage;
+        this.lastSliding = sliding;
         lastDataFp = fp;
         lastEventFp = efp;
         lastPageFp = page;
@@ -477,28 +505,12 @@ public final class ScreenCanvas {
             drawFault(faultElapsedMs);
         } else {
             int p = ScreenLayout.phaseAt(sinceOnMs);
-            switch (p) {
-                case ScreenLayout.PHASE_BOOT:
-                    drawBoot(sinceOnMs);
-                    break;
-                case ScreenLayout.PHASE_CONSOLE:
-                    drawConsole(sinceOnMs);
-                    break;
-                default:
-                    if (page == PAGE_COMPONENTS) {
-                        drawComponents(data);
-                    } else if (page == PAGE_CUSTOM) {
-                        drawCustom(data);
-                    } else if (page == PAGE_GRAPH) {
-                        drawGraph(data, sinceOnMs);
-                    } else if (page == PAGE_LABEL) {
-                        drawLabel(data);
-                    } else if (page == PAGE_LASER) {
-                        drawLaser(data);
-                    } else {
-                        drawMain(data, events);
-                    }
-                    break;
+            if (p == ScreenLayout.PHASE_CONSOLE) {
+                drawConsole(sinceOnMs);
+            } else if (p == ScreenLayout.PHASE_LOGO) {
+                drawLogo(sinceOnMs - ScreenLayout.CONSOLE_MS());
+            } else {
+                drawPageTransition(sinceOnMs, page, data, events);
             }
         }
 
@@ -523,10 +535,10 @@ public final class ScreenCanvas {
                 return "fault";
             case -1:
                 return "off";
-            case ScreenLayout.PHASE_BOOT:
-                return "boot";
             case ScreenLayout.PHASE_CONSOLE:
                 return "console";
+            case ScreenLayout.PHASE_LOGO:
+                return "logo";
             case ScreenLayout.PHASE_MAIN:
                 return "main";
             default:
@@ -1001,23 +1013,10 @@ public final class ScreenCanvas {
      * 文字加亮放大、四边加一圈自发光描边、面板中央画一个显眼的待机标记。
      */
     private void drawOff() {
-        rect(0, 0, LW, LH, 0xFF11161C);
-        glowFrame(LW, LH, 0xFF2E6E8C);
-
-        textCenter("待机", LH / 2 - 24, TXT_DIM, fCjk(12));
-        textCenter("无信号", LH / 2 + 2, CYAN, fCjkBold(18));
-        textCenter("右键开机", LH / 2 + 26, 0xFF7FB4CC, fCjk(10));
-
-        // 中央待机标记：一个慢速呼吸的圆环，静置时也在动，说明"这是活的屏"
-        int cx = LW / 2;
-        int cy = LH - 38;
-        int r = 11;
-        int pulse = (int) (5.5D + 3.5D * Math.sin(paintMs() / 700.0D));
-        ovalStroke(cx - r, cy - r, r * 2, r * 2, (pulse << 24) | 0x2E6E8C, SS);
-        ovalFill(cx - 2, cy - 2, 4, 4, CYAN);
-
-        rect(6, LH - 12, LW - 12, 2, 0xFF16222C);
-        rect(6, LH - 12, (LW - 12) / 2, 2, 0xFF2E6E8C);
+        // 【v5.9.0 需求】关机状态**完全不显示任何内容**：连"无信号""待机"都不要。
+        // 屏就是一块黑玻璃 —— 玩家看它黑着，说明它真的关机了，而不是渲染坏了。
+        // 边框 / 呼吸环等装饰一并去掉，避免"黑屏上还飘着一点东西"的观感。
+        rect(0, 0, LW, LH, 0xFF000000);
     }
 
     /** 四边描边（逻辑坐标），用于关机画面的可视边界 */
@@ -1033,65 +1032,122 @@ public final class ScreenCanvas {
         return System.currentTimeMillis();
     }
 
-    // ==================== 画面：开机 ====================
+    // ==================== 画面：品牌页（启动第二阶段） ====================
 
-    private void drawBoot(long ms) {
+    /**
+     * 品牌页：命令行滚完之后亮起的 JDFTS-OS 界面。
+     *
+     * <p>需求原话："随后显示节枝 logo 和『正在进入图形化操作界面』，屏幕界面向左滑出，
+     * 主界面从右滑入"。所以这一页只干两件事：**亮品牌**、**报一句状态**，
+     * 然后交给 {@link #render} 里的转场把它推走。</p>
+     *
+     * <p>底部的进度条按 {@link ScreenLayout#LOGO_MS} 走满 —— 它同时是"还要多久"的暗示，
+     * 免得玩家以为卡住。</p>
+     */
+    private void drawLogo(long ms) {
         int cx = LW / 2;
-        // 淡淡的径向底光
-        for (int i = 6; i >= 1; i--) {
-            int a = 6 + i * 3;
-            oval(cx - i * 12, LH / 2 - 30 - i * 4, i * 24, i * 10, (a << 24) | 0x1B4A6E);
+        rect(0, 0, LW, LH, 0xFF000000);
+
+        // 背景：极淡的同心光晕 + 一道缓慢横扫的光带（CRT 开机的那种味道）
+        for (int i = 7; i >= 1; i--) {
+            oval(cx - i * 13, LH / 2 - 26 - i * 5, i * 26, i * 12, ((3 + i * 2) << 24) | 0x1B4A6E);
         }
+        int sweep = (int) ((ms / 14L) % (LW + 80)) - 40;
+        rect(Math.max(0, sweep), 0, 26, LH, 0x0E63C8E8);
 
-        textCenter("节枝OS", LH / 2 - 24, TXT, fCjkBold(30));
-        textCenter("节枝显示系统", LH / 2 + 4, CYAN, fCjk(11));
-        textCenter("J I E Z H I   D I S P L A Y", LH / 2 + 20, 0xFF3E7A99, fMono(7));
+        // 品牌徽记（v5.9.4）：按"方块视窗向心徽标"重画 ——
+        // 切角方框 + 上下两条尖头横杠 + 中间块状 JDFTS 字母。
+        // 版式仍按基线排开：徽记 22..88 / 品牌字 112 / 副标题 128 / 状态 152 / 进度条 160 / 版本 184
+        int bl = cx - 33;
+        int br = cx + 33;
+        int bt = 22;
+        int bb = 88;
+        int ch = 13;
+        int[] octX = {bl + ch, br - ch, br, br, br - ch, bl + ch, bl, bl};
+        int[] octY = {bt, bt, bt + ch, bb - ch, bb, bb, bb - ch, bt + ch};
+        fillPoly(octX, octY, 0xFF9FDEF5);
+        int[] inX = {bl + ch + 1, br - ch - 1, br - 2, br - 2, br - ch - 1, bl + ch + 1, bl + 2, bl + 2};
+        int[] inY = {bt + 2, bt + 2, bt + ch + 1, bb - ch - 1, bb - 2, bb - 2, bb - ch - 1, bt + ch + 1};
+        fillPoly(inX, inY, 0xFF06131B);
 
-        // 底部进度条：1.1 秒走满
-        int bw = 140;
+        // 上下尖头横杠
+        chevronBar(cx - 23, cx + 23, 34, 6, 0xFFE8F4FA);
+        chevronBar(cx - 23, cx + 23, 70, 6, 0xFFE8F4FA);
+
+        // 块状 JDFTS（粗体等宽）
+        textCenter("JDFTS", 63, 0xFFF2FAFF, fMonoBold(18));
+
+        // 品牌字：JDFTS-OS（等宽粗体，字母间距靠空格拉开）
+        textCenter("J D F T S - O S", 112, 0xFFBEE8FF, fMonoBold(22));
+        textCenter("节枝DFC设施工具系列 · 图形终端", 128, 0xFF4E8FAE, fCjk(8));
+
+        // 状态行 + 进度：这一段是玩家真正需要的信息
+        float p = Math.min(1.0F, ms / (float) ScreenLayout.LOGO_MS);
+        int bw = 150;
         int bx = cx - bw / 2;
-        int by = LH - 34;
-        float p = Math.min(1.0F, ms / (float) ScreenLayout.BOOT_MS);
-        rect(bx, by, bw, 4, 0xFF12202B);
-        rect(bx, by, Math.round(bw * p), 4, CYAN);
-
-        textCenter("版本 1.4.2", LH - 15, TXT_DIM, fCjk(9));
+        int by = 160;
+        rect(bx, by, bw, 3, 0xFF10202B);
+        rect(bx, by, Math.round(bw * p), 3, 0xFF63C8E8);
+        textCenter("正在进入图形化操作界面", 152, 0xFFDCE8F0, fCjk(10));
         if (ScreenLayout.bootCursorVisible(ms)) {
-            rect(cx + 30, LH - 22, 4, 8, OK);
+            rect(cx + 62, 144, 4, 6, 0xFF63C8E8);
         }
+        textCenter("JDFTS-OS 3.1.0", LH - 8, 0xFF2E5A70, fMono(7));
+    }
+
+    /** 填充多边形（徽标用） */
+    private void fillPoly(int[] xs, int[] ys, int argb) {
+        int[] px = new int[xs.length];
+        int[] py = new int[ys.length];
+        for (int i = 0; i < xs.length; i++) {
+            px[i] = xs[i] * SS;
+            py[i] = ys[i] * SS;
+        }
+        g.setColor(new Color(argb, true));
+        g.fillPolygon(px, py, px.length);
+    }
+
+    /** 尖头横杠：矩形主体 + 左右各一个三角尖端（与 JDFTS 徽标一致） */
+    private void chevronBar(int x0, int x1, int y, int h, int argb) {
+        int tip = 5;
+        int mid = y + h / 2;
+        fillPoly(new int[]{x0 - tip, x0, x0, x0 - tip}, new int[]{mid, y, y + h, mid}, argb);
+        rect(x0, y, x1 - x0, h, argb);
+        fillPoly(new int[]{x1 + tip, x1, x1, x1 + tip}, new int[]{mid, y, y + h, mid}, argb);
     }
 
     // ==================== 画面：控制台 ====================
 
     private void drawConsole(long ms) {
-        int y = 15;
-        text("启动自检", 6, y, CYAN, fCjk(10));
-        hline(5, y + 4, LW - 10, LINE);
-        y += 14;
+        // 【全屏黑 + 只有命令行】需求：删掉"启动自检"这类标题条，开机就该像真机一样
+        // 先滚内核日志。所以这里不画分隔线、不画页眉，第一行就是 JDFTS-OS 版本号。
+        rect(0, 0, LW, LH, 0xFF000000);
 
-        // 开机日志保留英文 —— 它模仿的是 BIOS 自检，英文才有那个味道；
-        // 而且这一屏只闪 4 秒，不是日常读数的地方。
+        int y = 10;
+        // 24 行必须塞进 192 逻辑像素：字号 6、行距 7（168px），底部还留 14px 余量。
+        Font f = fMono(6);
         int n = ScreenLayout.consoleLineCount(ms);
         int cursorLine = ScreenLayout.consoleCursorLine(ms);
-        Font f = fMono(7);
         for (int i = 0; i < n; i++) {
+            if (i >= ScreenLayout.BOOT_LOG.length) {
+                break;
+            }
             String line = ScreenLayout.BOOT_LOG[i];
-            int color = TXT;
+            int color = 0xFF9FB4C4;
             if (line.indexOf("OK") > 0) {
-                color = OK;
+                color = 0xFF49C46B;
             } else if (line.indexOf("[bound]") > 0) {
-                color = CYAN;
-            } else if (line.startsWith("  ")) {
-                color = TXT_DIM;
+                color = 0xFF63C8E8;
+            } else if (line.indexOf("loading") == 0) {
+                color = 0xFFDCE8F0;
+            } else if (line.indexOf("  ") == 0) {
+                color = 0xFF5E7484;
             }
             text(line, 6, y, color, f);
             if (i == cursorLine && ScreenLayout.bootCursorVisible(ms)) {
-                rectRight(6 + textWidthLog(line, f) + 2, y - 6, 4, 7, TXT);
+                rectRight(6 + textWidthLog(line, f) + 2, y - 5, 3, 6, 0xFFCFE4F0);
             }
-            y += 11;
-            if (y > LH - 10) {
-                break;
-            }
+            y += 7;
         }
     }
 
@@ -1119,27 +1175,213 @@ public final class ScreenCanvas {
         textRight("SYSTEM FAULT", LW - 8, 14, FAULT_TXT, fMono(9));
 
         // 故障码：整块屏最显眼的东西，抬头一眼就能读到
-        textCenter(String.valueOf(ScreenLayout.FAULT_CODE), 78, CRIT, fMonoBold(46));
-        textCenter(ScreenLayout.FAULT_TEXT, 106, ALERT_TXT, fCjkBold(17));
+        textCenter(String.valueOf(ScreenLayout.FAULT_CODE), 82, CRIT, fMonoBold(46));
+        textCenter(ScreenLayout.FAULT_TEXT, 110, ALERT_TXT, fCjkBold(17));
 
-        hline(46, 120, LW - 92, ALERT_LINE);
-        textCenter("数据链路已中断", 136, FAULT_TXT, fCjk(10));
+        hline(46, 126, LW - 92, ALERT_LINE);
+        // 【v5.9.0】只剩"正在重启"四个字：倒计时数字、进度条、光标、以及
+        // "数据链路已中断"这类副标题全部删掉 —— 故障页的信息越少越像死机，
+        // 报出故障码本身就够了，数秒的活儿交给重启后的开机流程。
+        textCenter("正在重启", 152, FAULT_TXT, fCjk(12));
+    }
 
-        // 重启倒计时：把"等 4 秒"这件事画出来，免得玩家以为是死机
-        int bw = 160;
-        int bx = cx - bw / 2;
-        int by = 158;
-        float p = Math.min(1.0F, ms / (float) ScreenLayout.FAULT_MS);
-        rect(bx, by, bw, 4, FAULT_BAR);
-        rect(bx, by, Math.round(bw * p), 4, CRIT);
+    // ==================== 画面：引爆控制台（PAGE_DETON） ====================
 
-        long left = Math.max(0L, ScreenLayout.FAULT_MS - ms);
-        // 【必须用 CJK 字族】这一行是"中文 + 数字"混排；等宽英文字体不含汉字，
-        // 用 fMono 画出来就是四个豆腐块（离屏导出第一版就是这么翻车的）。
-        textCenter("正在重启 · " + String.format(java.util.Locale.ROOT, "%.1fs", left / 1000.0D),
-                by + 16, FAULT_TXT, fCjk(9));
-        if (ScreenLayout.bootCursorVisible(ms)) {
-            rect(cx + 58, by + 8, 4, 8, CRIT);
+    /** 引爆页配色：纯黑底 + 血红，和核心页的冷蓝形成"这是另一台设备"的对比 */
+    private static final int DETON_BG = 0xFF0A0304;
+    private static final int DETON_RED = 0xFFFF2A2A;
+    private static final int DETON_DIM = 0xFF7A1C1C;
+    private static final int DETON_TXT = 0xFFFFD2D2;
+    private static final int DETON_AMBER = 0xFFFFA22A;
+    private static final int DETON_OK = 0xFF35E07A;
+
+    /**
+     * 引爆专用显示器的主页（第七页）。
+     *
+     * <p>这一页的用户只有一个场景：**盯着它等起爆**。所以整页的信息层级是
+     * 倒计时 &gt; 状态 &gt; 一切其它东西，字号差拉到 4 倍以上，站在三四格外抬头也能读到。</p>
+     *
+     * <p>紧迫感靠三样东西堆出来：</p>
+     * <ul>
+     *   <li>外框的**危险斜纹**（黄黑相间，每 100ms 反向走一格）；</li>
+     *   <li>倒计时数字在最后 10 秒**整块闪红**（不是变色，是底与字对调）；</li>
+     *   <li>底部一条随剩余秒数收缩的引信条 —— 它比数字更快让人意识到"就这么点时间"。</li>
+     * </ul>
+     *
+     * <p>不画温度 / 稳定度：这块屏只回答"爆不爆、还有多久"，多一个数字就少一分威慑。</p>
+     */
+    private void drawDetonator(DfcSnapshot d, long ms) {
+        rect(0, 0, LW, LH, DETON_BG);
+        hazardBorder(ms);
+
+        boolean linked = d != null && d.linked;
+        boolean armed = linked && d.detonation;
+        float remain = d == null ? -1.0F : d.secondsToDetonation;
+        if (armed && remain < 0.0F) {
+            remain = 0.0F;
+        }
+
+        // ---------- 顶栏 ----------
+        rect(0, 0, LW, 18, armed ? 0xFF3A0606 : 0xFF120A0C);
+        // ★ 这一行含汉字，必须用 CJK 字族（等宽英文字体没有汉字，会画成一排方块）
+        text("// JDFTS 引爆控制台 //", 8, 13, armed ? DETON_TXT : 0xFF8A93A0, fCjk(8));
+        String tag = armed ? "ARMED" : (linked ? "STANDBY" : "NO LINK");
+        textRight(tag, LW - 8, 13, armed ? DETON_RED : (linked ? DETON_OK : 0xFF6A7480),
+                fMonoBold(8));
+        hline(0, 18, LW, armed ? DETON_RED : 0xFF2A1418);
+
+        if (!linked) {
+            drawDetonatorNoLink(ms);
+            return;
+        }
+        if (!armed) {
+            drawDetonatorStandby(d, ms);
+            return;
+        }
+
+        // ---------- 起爆中：全屏为倒计时让路 ----------
+        boolean flash = ((ms / 110L) & 1L) == 0L;
+        boolean lastTen = remain <= 10.0F;
+
+        // 大字倒计时（mm:ss），最后 10 秒整块反色闪烁
+        int whole = (int) Math.ceil(remain);
+        String clock = String.format(java.util.Locale.ROOT, "%02d:%02d", whole / 60, whole % 60);
+        if (flash && lastTen) {
+            rect(12, 52, LW - 24, 66, 0xFFB00000);
+        }
+        textCenter(clock, 104, (flash && lastTen) ? 0xFFFFFFFF : DETON_RED, fMonoBold(56));
+
+        // 十分位：只在这 30 秒内跳，给"真的在走"的实感
+        String tenth = String.format(java.util.Locale.ROOT, ".%d",
+                Math.max(0, (int) ((remain - Math.floor(remain)) * 10.0D)));
+        textCenter(tenth, 126, (flash && lastTen) ? 0xFFFFB0B0 : DETON_DIM, fMono(12));
+
+        textCenter("距 起 爆", 42, DETON_TXT, fCjk(11));
+        textCenter("DETONATION IN PROGRESS", 144, DETON_DIM, fMono(7));
+
+        // 引信条：随剩余秒数收缩（满格 = 30 秒）
+        int bw = LW - 44;
+        int bx = 22;
+        int by = 154;
+        float full = Math.max(1.0F, com.jiezhimod.dfc.OverlayBanner.DETONATE_FUSE_SECONDS);
+        float ratio = Math.max(0.0F, Math.min(1.0F, remain / full));
+        rect(bx, by, bw, 5, 0xFF22090C);
+        int fill = Math.round(bw * ratio);
+        if (fill > 0) {
+            rect(bx, by, Math.max(2, fill), 5, flash ? DETON_RED : DETON_AMBER);
+        }
+        // 每 1/6 一格刻度：一眼能看出"还剩几段"
+        for (int i = 1; i < 6; i++) {
+            rect(bx + bw * i / 6, by - 2, 1, 9, 0xCC000000);
+        }
+
+        String warn = lastTen ? "立即撤离 · 掩体无效" : "撤离半径 512 m";
+        textCenter(warn, 176, lastTen ? (flash ? 0xFFFFFFFF : DETON_RED) : DETON_TXT, fCjk(9));
+    }
+
+    /** 未接入数据源：给一句"接线去"，别让玩家以为屏坏了 */
+    private void drawDetonatorNoLink(long ms) {
+        int cy = LH / 2;
+        int pulse = (int) (90 + 80 * Math.sin(ms / 420.0D));
+        ovalStroke(LW / 2 - 26, cy - 40, 52, 52, (Math.max(30, pulse) << 24) | 0x8A2A2A, 2);
+        textCenter("未接入", cy + 2, 0xFF9A9A9A, fCjkBold(20));
+        textCenter("用激光链接器绑定 DFC 核心", cy + 26, 0xFF6A6A6A, fCjk(9));
+        textCenter("蹲下右键核心 → 右键本屏", cy + 40, 0xFF4A4A4A, fCjk(8));
+    }
+
+    /** 待命：没有下达起爆指令时的常态 —— 冷、静，但保持危险感 */
+    private void drawDetonatorStandby(DfcSnapshot d, long ms) {
+        int cy = LH / 2;
+        // 呼吸的琥珀环：频率比倒计时慢得多，形成"安静但有电"的对比
+        int pulse = (int) (40 + 55 * Math.sin(ms / 900.0D));
+        ovalStroke(LW / 2 - 34, cy - 62, 68, 68, (Math.max(20, pulse) << 24) | 0xFFA22A, 2);
+        textCenter("待 命", cy - 18, DETON_AMBER, fCjkBold(34));
+        textCenter("STANDBY", cy + 4, DETON_DIM, fMono(11));
+
+        hline(28, cy + 22, LW - 56, 0xFF3A1E14);
+        textCenter("起爆指令未下达", cy + 40, DETON_TXT, fCjk(10));
+        textCenter("核心状态 " + (d.destroyed ? "已损毁" : "正常")
+                + " · 坍缩度 " + DfcFormat.percent(d.collapsing),
+                cy + 56, 0xFF8A7A72, fCjk(8));
+        textCenter("JDFTS-OS // ARM CONTROL", LH - 14, 0xFF4A2222, fMono(6));
+    }
+
+    /** 黄黑危险斜纹边框（会朝一个方向缓慢流动，像警戒带在卷动） */
+    private void hazardBorder(long ms) {
+        int step = 12;
+        int phase = (int) ((ms / 60L) % (step * 2L));
+        int y = 22;
+        int h = LH - 26;
+        // 左右两条竖带
+        for (int side = 0; side < 2; side++) {
+            int x = side == 0 ? 0 : LW - 6;
+            rect(x, 0, 6, LH, 0xFF1A1206);
+            for (int i = -1; i < h / step + 1; i++) {
+                int yy = y + i * step + phase;
+                if (yy < 0 || yy > LH) {
+                    continue;
+                }
+                rect(x, yy, 6, 6, 0xFFFFB000);
+            }
+        }
+        // 顶部与底部的细带
+        rect(0, LH - 4, LW, 4, 0xFF1A1206);
+        for (int x = -step; x < LW; x += step * 2) {
+            rect(x + phase, LH - 4, step, 4, 0xFFFFB000);
+        }
+    }
+
+    // ==================== 画面转场：logo 左滑出 / 主界面右滑入 ====================
+
+    /**
+     * 主界面首帧的转场。
+     *
+     * <p>需求原话："屏幕界面向左滑出，主界面从右滑入"。做法是把整页当作一张画片：
+     * logo 页按 {@code -shift} 平移（越走越靠左），主界面按 {@code +LW-shift} 平移
+     * （从右侧进入）。两者拼起来正好铺满，不需要裁剪 —— 位移量加起来恒等于 LW。</p>
+     *
+     * <p>为什么不拍两张 BufferedImage 再交叉淡入：多一次 1.7MB 的整屏拷贝，
+     * 而这里只是 Graphics2D 变换，零额外内存。</p>
+     */
+    private void drawPageTransition(long ms, int page, DfcSnapshot data, List<String> events) {
+        float sp = ScreenLayout.slideProgress(ms);
+        if (sp >= 1.0F) {
+            drawPage(page, data, events, ms);
+            return;
+        }
+        java.awt.geom.AffineTransform base = g.getTransform();
+        // 位移方向由 ScreenLayout 两个纯函数给（离线自测能钉住"0ms 时 logo 在屏内、
+        // 260ms 时主界面在屏内"）—— 别再手算 (1 - sp) * LW，那是反的（见 logoSlideX 注释）。
+        int logoX = ScreenLayout.logoSlideX(ms);
+        int pageX = ScreenLayout.pageSlideX(ms);
+
+        // 左：品牌页向左退场（用定格帧，避免它的进度条在滑出时还在动）
+        g.translate(logoX * SS, 0);
+        drawLogo(ScreenLayout.LOGO_MS);
+        g.setTransform(base);
+
+        // 右：目标页从右边进场
+        g.translate(pageX * SS, 0);
+        drawPage(page, data, events, ms);
+        g.setTransform(base);
+    }
+
+    /** 主界面各页的分派（原来写在 render() 里，抽出来给转场复用） */
+    private void drawPage(int page, DfcSnapshot data, List<String> events, long ms) {
+        if (page == PAGE_COMPONENTS) {
+            drawComponents(data);
+        } else if (page == PAGE_CUSTOM) {
+            drawCustom(data);
+        } else if (page == PAGE_GRAPH) {
+            drawGraph(data, ms);
+        } else if (page == PAGE_LABEL) {
+            drawLabel(data);
+        } else if (page == PAGE_LASER) {
+            drawLaser(data);
+        } else if (page == PAGE_DETON) {
+            drawDetonator(data, ms);
+        } else {
+            drawMain(data, events);
         }
     }
 

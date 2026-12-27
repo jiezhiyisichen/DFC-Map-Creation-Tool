@@ -91,6 +91,21 @@ public class ModBlocks {
     public static final Block DFC_LASER = new BlockDfcLaser();
     public static final ItemBlock ITEM_DFC_LASER = new ItemBlock(DFC_LASER);
     /**
+     * 吊挂式引爆显示器（第七块屏，v5.9.0）。
+     * 同一套 4x3 外壳，主界面画「距离起爆还剩几秒」：大字倒计时 + 危险斜纹 + 引信条。
+     * 数据源用**激光链接器**绑定 DFC 核心（见 ItemLaserConnector 的引爆屏分支）。
+     */
+    public static final Block DETONATOR_DISPLAY = new BlockDfcDetonator();
+    public static final ItemBlock ITEM_DETONATOR_DISPLAY = new ItemBlock(DETONATOR_DISPLAY);
+    /**
+     * 引爆终端（2x2x1 台机，v5.9.0）：屏幕 1.5x1.5 居前，后面是支架。
+     * 蹲下右键开关机，右键开界面（倒计时 / 充能 / 密码盘 / 起爆）；用激光链接器绑引爆器。
+     */
+    public static final Block DETONATOR_TERMINAL = new BlockDetonatorTerminal();
+    public static final ItemBlock ITEM_DETONATOR_TERMINAL = new ItemBlock(DETONATOR_TERMINAL);
+    /** 终端的 3 个占位块（不注册物品，只能由放置生成） */
+    public static final Block DETONATOR_TERMINAL_PANEL = new BlockTerminalPanel();
+    /**
      * 显示器的占位块（结构里除控制器之外的 11 格）。
      * 故意**不注册 ItemBlock**：玩家拿不到它，只能由放置显示器生成；
      * 破坏时统一掉显示器本体，避免"拆一格掉一堆零件"。
@@ -154,6 +169,10 @@ public class ModBlocks {
         ITEM_DFC_LABEL.setCreativeTab(TAB_SCREEN);
         ITEM_DFC_LASER.setRegistryName(DFC_LASER.getRegistryName());
         ITEM_DFC_LASER.setCreativeTab(TAB_SCREEN);
+        ITEM_DETONATOR_DISPLAY.setRegistryName(DETONATOR_DISPLAY.getRegistryName());
+        ITEM_DETONATOR_DISPLAY.setCreativeTab(TAB_SCREEN);
+        ITEM_DETONATOR_TERMINAL.setRegistryName(DETONATOR_TERMINAL.getRegistryName());
+        ITEM_DETONATOR_TERMINAL.setCreativeTab(TAB_SCREEN);
         ITEM_ADVANCED_REPEATER.setRegistryName(ADVANCED_REPEATER.getRegistryName());
         ITEM_ADVANCED_REPEATER.setCreativeTab(TAB_REDSTONE);
         ITEM_KEYPAD.setRegistryName(KEYPAD.getRegistryName());
@@ -191,6 +210,9 @@ public class ModBlocks {
         event.getRegistry().register(DFC_GRAPH);
         event.getRegistry().register(DFC_LABEL);
         event.getRegistry().register(DFC_LASER);
+        event.getRegistry().register(DETONATOR_DISPLAY);
+        event.getRegistry().register(DETONATOR_TERMINAL);
+        event.getRegistry().register(DETONATOR_TERMINAL_PANEL);
         event.getRegistry().register(DFC_SCREEN_PART);
         event.getRegistry().register(ADVANCED_REPEATER);
         event.getRegistry().register(KEYPAD);
@@ -210,6 +232,8 @@ public class ModBlocks {
         event.getRegistry().register(ITEM_DFC_GRAPH);
         event.getRegistry().register(ITEM_DFC_LABEL);
         event.getRegistry().register(ITEM_DFC_LASER);
+        event.getRegistry().register(ITEM_DETONATOR_DISPLAY);
+        event.getRegistry().register(ITEM_DETONATOR_TERMINAL);
         event.getRegistry().register(ITEM_ADVANCED_REPEATER);
         event.getRegistry().register(ITEM_KEYPAD);
         event.getRegistry().register(ITEM_PASSWORD_CONSOLE);

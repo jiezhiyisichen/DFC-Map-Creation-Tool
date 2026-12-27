@@ -60,6 +60,15 @@ public class TileDfcScreen extends TileEntity implements ITickable {
     private BlockPos sourcePos;
     /** 解析出来的核心坐标（绑定稳定器时会指向它挂的核心），用于只读一次扫描 */
     private BlockPos corePos;
+    /**
+     * 引爆显示器专用：绑定的**引爆器**（CoreDetonatorTE）坐标。
+     *
+     * 【为什么引爆屏要记引爆器而不是核心】需求："引爆显示器也应该记录引爆器的位置"。
+     * 引爆屏盯的是"什么时候按的起爆"——由引爆器 → 它当前对准的核心决定；
+     * 每帧 refresh 时顺着引爆器的 lastGetCore（没有就调 leafia$getCore）取核心，
+     * 核心没对准时屏只是显示未接入，而不是在绑定时报 "No DFC core found"。
+     */
+    private BlockPos detonatorPos;
 
     private final DfcSnapshot data = new DfcSnapshot();
     private final DfcSnapshot prev = new DfcSnapshot();
@@ -331,6 +340,19 @@ public class TileDfcScreen extends TileEntity implements ITickable {
 
         this.prev.copyFrom(this.data);
 
+        // 引爆显示器：每帧顺着引爆器解析它当前对准的核心（核心被拆 / 重新对准都能跟上）
+        if (this.detonatorPos != null) {
+            TileEntity detTe = this.world.getTileEntity(this.detonatorPos);
+            if (com.jiezhimod.terminal.DetonatorLink.isDetonator(detTe)) {
+                TileEntity coreTe = com.jiezhimod.terminal.DetonatorLink.coreOf(detTe);
+                if (coreTe != null) {
+                    this.corePos = coreTe.getPos();
+                }
+            } else {
+                this.corePos = null;
+            }
+        }
+
         // 核心数据优先从解析出来的 corePos 读；sourcePos 若是稳定器，还要读它自身的字段
         DfcSnapshot src = null;
         if (this.corePos != null) {
@@ -487,8 +509,18 @@ public class TileDfcScreen extends TileEntity implements ITickable {
      * 结果缓存进 corePos，之后刷新就只读不扫了。
      */
     public void bindSource(BlockPos src, EntityPlayer player) {
+        // 引爆显示器：绑定对象是**引爆器**，核心由引爆器自己对准的核心决定（可随时变化）
+        TileEntity srcTe = (src == null || this.world == null) ? null
+                : DfcBridge.resolveProxy(this.world.getTileEntity(src));
+        boolean isDet = com.jiezhimod.terminal.DetonatorLink.isDetonator(srcTe);
+        this.detonatorPos = isDet ? src.toImmutable() : null;
         this.sourcePos = src == null ? null : src.toImmutable();
-        this.corePos = src == null ? null : DfcBridge.resolveCore(this.world, src);
+        if (isDet) {
+            TileEntity coreTe = com.jiezhimod.terminal.DetonatorLink.coreOf(srcTe);
+            this.corePos = coreTe == null ? null : coreTe.getPos();
+        } else {
+            this.corePos = src == null ? null : DfcBridge.resolveCore(this.world, src);
+        }
         this.events.clear();
         this.prev.copyFrom(DfcSnapshot.empty());
         this.forceSync = true;
@@ -498,6 +530,12 @@ public class TileDfcScreen extends TileEntity implements ITickable {
             String msg;
             if (src == null) {
                 msg = TextFormatting.YELLOW + "Data source cleared.";
+            } else if (isDet) {
+                msg = TextFormatting.GREEN + "Bound to DFC detonator @ "
+                        + src.getX() + " " + src.getY() + " " + src.getZ()
+                        + (this.corePos == null ? " (no core aligned yet)"
+                                : " -> core @ " + this.corePos.getX() + " "
+                                + this.corePos.getY() + " " + this.corePos.getZ()) + ".";
             } else if (this.corePos == null) {
                 msg = TextFormatting.RED + "No DFC core found at or near "
                         + src.getX() + " " + src.getY() + " " + src.getZ() + ".";
@@ -604,6 +642,7 @@ public class TileDfcScreen extends TileEntity implements ITickable {
         this.tilt = c.hasKey("Tilt") ? c.getInteger("Tilt") : ScreenStructure.TILT_DEFAULT;
         this.sourcePos = readPos(c, "Src");
         this.corePos = readPos(c, "Core");
+        this.detonatorPos = readPos(c, "Det");
         this.runTicks = c.getInteger("RunTicks");
         // 刷新率要落盘：区块重载后不能自己跳回 50ms，否则玩家调慢的屏一走动就白调了
         this.intervalTicks = c.hasKey("RefreshMs")
@@ -621,6 +660,7 @@ public class TileDfcScreen extends TileEntity implements ITickable {
         c.setInteger("Tilt", this.tilt);
         writePos(c, "Src", this.sourcePos);
         writePos(c, "Core", this.corePos);
+        writePos(c, "Det", this.detonatorPos);
         c.setInteger("RunTicks", this.runTicks);
         c.setInteger("RefreshMs", this.intervalTicks * 50);
         if (this.warnTemp > 0.0D) {

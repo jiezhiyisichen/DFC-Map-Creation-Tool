@@ -25,11 +25,25 @@ public class CanvasDump {
         ev.add("! 温度升高 812°C");
         ev.add("稳定器 4 -> 5 台");
 
-        // 三个画面：关机 / 开机 / 主界面
+        // v5.9.0 的四段开机：关机（纯黑）-> 命令行 -> 品牌页 -> 转场 -> 主界面
         dump("off",     -1L,     false, snap, ev, ScreenCanvas.PAGE_CORE);
-        dump("boot",    600L,    true,  snap, ev, ScreenCanvas.PAGE_CORE);
-        dump("console", 2000L,   true,  snap, ev, ScreenCanvas.PAGE_CORE);
+        dump("console", 700L,    true,  snap, ev, ScreenCanvas.PAGE_CORE);
+        dump("logo", com.jiezhimod.dfc.ScreenLayout.CONSOLE_MS() + 350L,
+                true, snap, ev, ScreenCanvas.PAGE_CORE);
+        dump("slide", com.jiezhimod.dfc.ScreenLayout.totalBootMs() + 90L,
+                true, snap, ev, ScreenCanvas.PAGE_CORE);
         dump("main",    999999L, true,  snap, ev, ScreenCanvas.PAGE_CORE);
+
+        // 引爆显示器（第七页）：待命 + 倒计时最后 8 秒
+        DfcSnapshot det = DfcSnapshot.copied(snap);
+        det.detonation = true;
+        det.detonationTimer = 440;
+        det.secondsToDetonation = 8.4F;
+        dump("deton_armed", 1000000L, true, det, ev, ScreenCanvas.PAGE_DETON);
+        DfcSnapshot detIdle = DfcSnapshot.copied(snap);
+        detIdle.detonation = false;
+        detIdle.secondsToDetonation = -1.0F;
+        dump("deton_idle", 1000000L, true, detIdle, ev, ScreenCanvas.PAGE_DETON);
         checkPartialRepaint(snap, ev);
         dumpKeypad();
         dumpBanner();

@@ -67,6 +67,9 @@ public class ClientProxy extends CommonProxy {
         ClientRegistry.bindTileEntitySpecialRenderer(
                 com.jiezhimod.block.TileDfcScreen.class,
                 new com.jiezhimod.client.dfc.RenderDfcScreen());
+        ClientRegistry.bindTileEntitySpecialRenderer(
+                com.jiezhimod.block.TileDetonatorTerminal.class,
+                new com.jiezhimod.client.render.RenderDetonatorTerminal());
         // 密码盘：方块本身 INVISIBLE（模型画不了动态纹理），底座 + 面板全靠 TESR
         ClientRegistry.bindTileEntitySpecialRenderer(
                 com.jiezhimod.block.TileKeypad.class,
@@ -89,6 +92,14 @@ public class ClientProxy extends CommonProxy {
             if (te instanceof com.jiezhimod.block.TileAlarmColor) {
                 return new com.jiezhimod.client.gui.GuiAlarmColor(
                         (com.jiezhimod.block.TileAlarmColor) te);
+            }
+            return null;
+        }
+        if (id == GUI_DETONATOR_TERMINAL) {
+            TileEntity te = world.getTileEntity(new BlockPos(x, y, z));
+            if (te instanceof com.jiezhimod.block.TileDetonatorTerminal) {
+                return new com.jiezhimod.client.gui.GuiDetonatorTerminal(
+                        (com.jiezhimod.block.TileDetonatorTerminal) te);
             }
             return null;
         }
@@ -245,6 +256,14 @@ public class ClientProxy extends CommonProxy {
         // 旋转警示灯 / 控制台 / 链接器（v4.5）
         // ★ 每个 ItemBlock 都必须在这里绑一次模型，漏了物品栏里就是紫黑格
         //   （自测有一条 "这些 ItemBlock 没在 onModelRegistry 里绑定模型" 专门盯这个）。
+        Item detTermItem = Item.getItemFromBlock(ModBlocks.DETONATOR_TERMINAL);
+        if (detTermItem != null) {
+            bindItemModel(detTermItem, "jiezhimod:detonator_terminal");
+        }
+        Item detScreenItem = Item.getItemFromBlock(ModBlocks.DETONATOR_DISPLAY);
+        if (detScreenItem != null) {
+            bindItemModel(detScreenItem, "jiezhimod:detonator_display");
+        }
         Item alarmLightItem = Item.getItemFromBlock(ModBlocks.ALARM_LIGHT);
         if (alarmLightItem != null) {
             bindItemModel(alarmLightItem, "jiezhimod:alarm_light");

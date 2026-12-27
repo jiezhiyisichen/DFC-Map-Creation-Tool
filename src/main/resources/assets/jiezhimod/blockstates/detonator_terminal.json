@@ -1,0 +1,8 @@
+{
+    "variants": {
+        "facing=south": { "model": "jiezhimod:detonator_terminal_empty" },
+        "facing=west": { "model": "jiezhimod:detonator_terminal_empty" },
+        "facing=north": { "model": "jiezhimod:detonator_terminal_empty" },
+        "facing=east": { "model": "jiezhimod:detonator_terminal_empty" }
+    }
+}

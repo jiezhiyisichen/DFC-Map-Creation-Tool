@@ -29,11 +29,21 @@ public final class ScreenStructure {
     public static final int ROWS = 3;
     public static final int PARTS = COLS * ROWS;
 
-    /** 倾斜档数：0 / 15 / 30 / 45 / 60 度 */
-    public static final int TILT_STEPS = 5;
+    /**
+     * 倾斜档数：0 / 15 / 30 度（v5.9.2 收紧上限）。
+     *
+     * 【为什么不许到 60 度】屏幕绕上沿转轴下倾，下沿会往背后退 3·sinθ 格：
+     * 60 度时面板要伸出 2.6 格、还翘到离天花板只剩 1.5 格，看起来像平躺在
+     * 地上的大板子；30 度时下沿只退 1.38 格、整体仍挂在 4×3 的占位范围附近。
+     */
+    public static final int TILT_STEPS = 3;
     public static final int TILT_STEP_DEG = 15;
     /** 平视时落在这一档（30 度）—— 吊装显示器最常见的倾角 */
     public static final int TILT_DEFAULT = 2;
+
+    /** 面板外沿半宽 / 半高（与 RenderDfcScreen 的 OX / OY 同一来源） */
+    public static final float PANEL_HALF_W = 1.8133F;
+    public static final float PANEL_HALF_H = 1.38F;
 
     private ScreenStructure() {
     }
@@ -179,6 +189,81 @@ public final class ScreenStructure {
                 0.5D + right.getFrontOffsetX() * (COLS - 1) / 2.0D,
                 0.5D - (ROWS - 1) / 2.0D,
                 0.5D + right.getFrontOffsetZ() * (COLS - 1) / 2.0D};
+    }
+
+    // ==================== 朝向 / 倾斜 ====================
+
+    /** 水平四向（枚举顺序固定，选择时不会因 Host 平台差异而抖动） */
+    private static final EnumFacing[] HORIZONTALS = {
+            EnumFacing.NORTH, EnumFacing.SOUTH, EnumFacing.WEST, EnumFacing.EAST};
+
+    /**
+     * 屏幕（整个 4×3 面板）的水平中心 XZ：结构最小角 origin 加上模板中心偏移。
+     * 只在算"玩家在屏幕哪一侧"时用；y 不参与水平朝向判定。
+     */
+    public static double[] centerXZ(BlockPos origin, EnumFacing facing) {
+        double[] a = anchor(facing);
+        return new double[]{origin.getX() + a[0], origin.getZ() + a[2]};
+    }
+
+    /**
+     * 由玩家当前所在位置决定正面的水平朝向：**屏幕正面指向玩家**。
+     *
+     * <p>不再用玩家视线的 {@code getHorizontalFacing().getOpposite()} —— 玩家歪着头
+     * 或侧身放屏时，视线方向与"玩家站的那一侧"可以差 45° 以上，结果屏幕斜对着他、
+     * 甚至把整个 4×3 面板铺到玩家另一侧去。这里对四个候选朝向各算一次面板中心
+     * （面板中心会随 right(facing) 偏移 1.5 格，不能简单拿 origin 当中心），
+     * 取"facing 与 屏幕中心→玩家 方向 点积最大"的那个。</p>
+     *
+     * @param fallback 玩家正好站在面板中心（方向退化）时用的方向
+     */
+    public static EnumFacing facingTowardPlayer(BlockPos origin, double playerX, double playerZ,
+                                                EnumFacing fallback) {
+        EnumFacing best = fallback == null ? EnumFacing.NORTH : fallback;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (EnumFacing f : HORIZONTALS) {
+            double[] c = centerXZ(origin, f);
+            double dx = playerX - c[0];
+            double dz = playerZ - c[1];
+            double len = Math.sqrt(dx * dx + dz * dz);
+            if (len < 1e-4D) {
+                continue;
+            }
+            double score = (f.getFrontOffsetX() * dx + f.getFrontOffsetZ() * dz) / len;
+            if (score > bestScore) {
+                bestScore = score;
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 按**玩家与屏幕的相对位置**算下倾档（替代原来的"看玩家视线俯仰"）。
+     *
+     * <p>屏幕上沿（y = pivotY）是挂架的转轴，屏幕绕它向下倾。要让屏幕法线正对玩家眼睛：
+     * 转轴到眼睛的落差 drop = pivotY - eyeY，水平距离 d（沿 facing 方向），
+     * 法线下垂角 = atan2(drop, d)。玩家越近 / 眼睛越低，倾角越大；玩家高于转轴
+     * （站在高处俯视）则取 0 档竖直放置，不再出现"低头放的屏对着地板"那种怪角度。</p>
+     *
+     * @param pivotY         转轴高度（世界 Y = part0 方块顶面）
+     * @param eyeY           玩家眼睛高度（世界 Y）
+     * @param horizontalDist 玩家到屏幕平面的水平距离（格，沿正面方向）
+     */
+    public static int tiltTowardPlayer(double pivotY, double eyeY, double horizontalDist) {
+        double drop = pivotY - eyeY;
+        if (drop <= 0.0D) {
+            return 0;
+        }
+        double d = Math.max(0.25D, horizontalDist);
+        int steps = (int) Math.round(Math.toDegrees(Math.atan2(drop, d)) / TILT_STEP_DEG);
+        if (steps < 0) {
+            steps = 0;
+        }
+        if (steps > TILT_STEPS - 1) {
+            steps = TILT_STEPS - 1;
+        }
+        return steps;
     }
 
     // ==================== 倾斜 ====================

@@ -42,6 +42,11 @@ public class ModNetwork {
         // 调试界面的密码盘设置包（密码模式 / 固定密码 / 便签文字），客户端 -> 服务端
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageKeypadConfig.Handler.class,
                 com.jiezhimod.network.msg.MessageKeypadConfig.class, id++, Side.SERVER);
+        // 引爆终端：上行指令 + 下行状态，一个类两个方向
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageDetonatorTerminal.ClientHandler.class,
+                com.jiezhimod.network.msg.MessageDetonatorTerminal.class, id++, Side.CLIENT);
+        CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageDetonatorTerminal.ServerHandler.class,
+                com.jiezhimod.network.msg.MessageDetonatorTerminal.class, id++, Side.SERVER);
         // 警报灯开关控制器的转速设置包（0~120 rpm），客户端 -> 服务端
         CHANNEL.registerMessage(com.jiezhimod.network.msg.MessageAlarmSwitch.Handler.class,
                 com.jiezhimod.network.msg.MessageAlarmSwitch.class, id++, Side.SERVER);

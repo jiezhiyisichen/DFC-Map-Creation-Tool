@@ -1802,16 +1802,36 @@ public class SelfTest {
     // ==================== 31. DFC 显示：开机时间轴与事件日志 ====================
 
     private static void testScreenLayout() {
-        check("阶段：开机", ScreenLayout.phaseAt(0L) == ScreenLayout.PHASE_BOOT);
-        check("阶段：开机末尾仍是开机", ScreenLayout.phaseAt(ScreenLayout.BOOT_MS - 1L) == ScreenLayout.PHASE_BOOT);
-        check("阶段：开机一结束就进控制台", ScreenLayout.phaseAt(ScreenLayout.BOOT_MS) == ScreenLayout.PHASE_CONSOLE);
-        check("阶段：控制台走完进主界面",
+        // v5.9.0：阶段改成「命令行 -> 品牌页 -> 主界面」，开机第一帧就是控制台
+        check("阶段：第一帧就在控制台", ScreenLayout.phaseAt(0L) == ScreenLayout.PHASE_CONSOLE);
+        check("阶段：控制台末尾仍是控制台",
+                ScreenLayout.phaseAt(ScreenLayout.CONSOLE_MS() - 1L) == ScreenLayout.PHASE_CONSOLE);
+        check("阶段：控制台走完进品牌页",
+                ScreenLayout.phaseAt(ScreenLayout.CONSOLE_MS()) == ScreenLayout.PHASE_LOGO);
+        check("阶段：品牌页走完进主界面",
                 ScreenLayout.phaseAt(ScreenLayout.totalBootMs()) == ScreenLayout.PHASE_MAIN);
+        check("转场：主界面首帧还在滑动", ScreenLayout.slideProgress(ScreenLayout.totalBootMs()) < 1.0F);
+        check("转场：260ms 后完成",
+                ScreenLayout.slideProgress(ScreenLayout.totalBootMs() + ScreenLayout.SLIDE_MS) == 1.0F);
+        // 方向回归（5.9.0 实机"主界面滑出来后又滑回去卡在 logo"）：
+        // 转场开始时品牌页应还在原位、主界面在右侧屏外；结束时相反
+        long trStart = ScreenLayout.totalBootMs();
+        long trEnd = ScreenLayout.totalBootMs() + ScreenLayout.SLIDE_MS;
+        check("转场：开始时品牌页在原位", ScreenLayout.logoSlideX(trStart) == 0);
+        check("转场：开始时主界面在右侧屏外", ScreenLayout.pageSlideX(trStart) == ScreenLayout.W);
+        check("转场：结束时品牌页滑到左侧屏外", ScreenLayout.logoSlideX(trEnd) == -ScreenLayout.W);
+        check("转场：结束时主界面已就位", ScreenLayout.pageSlideX(trEnd) == 0);
+        long trMid = trStart + ScreenLayout.SLIDE_MS / 2L;
+        check("转场中途：品牌页在左、主界面在右、无缝拼接",
+                ScreenLayout.logoSlideX(trMid) < 0 && ScreenLayout.pageSlideX(trMid) > 0
+                        && ScreenLayout.pageSlideX(trMid) - ScreenLayout.logoSlideX(trMid) == ScreenLayout.W);
 
-        check("控制台：开机阶段没有日志", ScreenLayout.consoleLineCount(ScreenLayout.BOOT_MS) == 0);
-        check("控制台：刚开始就吐第一行", ScreenLayout.consoleLineCount(ScreenLayout.BOOT_MS + 1L) == 1);
+        check("控制台：第 0 帧就有第一行", ScreenLayout.consoleLineCount(0L) == 1);
         check("控制台：行数不超过日志总数",
                 ScreenLayout.consoleLineCount(Long.MAX_VALUE / 4L) == ScreenLayout.BOOT_LOG.length);
+        check("控制台：正好 24 行", ScreenLayout.BOOT_LOG.length == 24);
+        check("控制台：含 /user/lib/main.exe",
+                java.util.Arrays.asList(ScreenLayout.BOOT_LOG).toString().contains("/user/lib/main.exe"));
         check("控制台：光标会闪", ScreenLayout.bootCursorVisible(0L) != ScreenLayout.bootCursorVisible(260L));
 
         // 熔毁报错页：需求"显示全屏报错301，与核心失去连接，等待4秒后，重启屏幕"
@@ -2282,14 +2302,119 @@ public class SelfTest {
         check("抬头看时倾角最小", ScreenStructure.tiltFromPitch(-90.0F) == 0);
         check("平视落在默认档", ScreenStructure.tiltFromPitch(0.0F) == ScreenStructure.TILT_DEFAULT);
         check("低头放会得到更大的下倾角",
-                ScreenStructure.tiltFromPitch(30.0F) > ScreenStructure.tiltFromPitch(0.0F));
+                ScreenStructure.tiltFromPitch(0.0F) > ScreenStructure.tiltFromPitch(-15.0F));
         check("俯角极限夹到最大档",
                 ScreenStructure.tiltFromPitch(89.0F) == ScreenStructure.TILT_STEPS - 1);
         check("档位 -> 角度", ScreenStructure.tiltDegrees(0) == 0.0F
                 && ScreenStructure.tiltDegrees(2) == 2 * ScreenStructure.TILT_STEP_DEG);
         check("角度越界自动夹紧",
                 ScreenStructure.tiltDegrees(99) == (ScreenStructure.TILT_STEPS - 1) * ScreenStructure.TILT_STEP_DEG);
+
+        // ---- v5.9.1：朝向 / 倾斜按玩家相对位置算（不再看玩家视线） ----
+        net.minecraft.util.EnumFacing[] four = {
+                net.minecraft.util.EnumFacing.NORTH, net.minecraft.util.EnumFacing.SOUTH,
+                net.minecraft.util.EnumFacing.WEST, net.minecraft.util.EnumFacing.EAST};
+        net.minecraft.util.math.BlockPos probe = new net.minecraft.util.math.BlockPos(0, 0, 0);
+        boolean facingByPos = true;
+        for (net.minecraft.util.EnumFacing f : four) {
+            double[] c = ScreenStructure.centerXZ(probe, f);
+            // 玩家站在该屏幕正面 5 格处（故意换个 fallback，确保不是回退值）
+            net.minecraft.util.EnumFacing got = ScreenStructure.facingTowardPlayer(probe,
+                    c[0] + f.getFrontOffsetX() * 5.0D, c[1] + f.getFrontOffsetZ() * 5.0D,
+                    net.minecraft.util.EnumFacing.NORTH);
+            if (got != f) {
+                facingByPos = false;
+            }
+        }
+        check("朝向：正面指向玩家所在位置（四个朝向都成立）", facingByPos);
+        check("倾斜：眼睛不低于转轴时竖直（0 档）",
+                ScreenStructure.tiltTowardPlayer(5.0D, 5.0D, 3.0D) == 0
+                        && ScreenStructure.tiltTowardPlayer(5.0D, 6.0D, 3.0D) == 0);
+        check("倾斜：落差/水平距离 -> atan2 取最近档",
+                ScreenStructure.tiltTowardPlayer(5.0D, 4.0D, 4.0D) == 1
+                        && ScreenStructure.tiltTowardPlayer(5.0D, 2.0D, 2.0D) == ScreenStructure.TILT_STEPS - 1);
+        check("倾斜：越近越大、离得越远越小",
+                ScreenStructure.tiltTowardPlayer(5.0D, 2.0D, 1.0D)
+                        >= ScreenStructure.tiltTowardPlayer(5.0D, 2.0D, 8.0D));
+        check("倾斜：极端角度夹在 0..最大档",
+                ScreenStructure.tiltTowardPlayer(50.0D, 0.0D, 0.01D) == ScreenStructure.TILT_STEPS - 1);
+        // 终端：2×2 中心偏右半格，正面也要指向玩家位置
+        boolean terminalFaces = true;
+        for (net.minecraft.util.EnumFacing f : four) {
+            net.minecraft.util.EnumFacing right = com.jiezhimod.terminal.TerminalStructure.rightOf(f);
+            double cx = 0.5D + right.getFrontOffsetX() * 0.5D;
+            double cz = 0.5D + right.getFrontOffsetZ() * 0.5D;
+            net.minecraft.util.EnumFacing got = com.jiezhimod.terminal.TerminalStructure.facingTowardPlayer(
+                    probe, cx + f.getFrontOffsetX() * 4.0D, cz + f.getFrontOffsetZ() * 4.0D,
+                    net.minecraft.util.EnumFacing.NORTH);
+            if (got != f) {
+                terminalFaces = false;
+            }
+        }
+        check("终端朝向：正面指向玩家所在位置", terminalFaces);
+
         testRenderAnchorMatchesBlocks();
+        testDetonatorTerminalNbt();
+    }
+
+    /**
+     * 【终端存档 / 同步】v5.9.5：
+     * 磁盘存档（writeToNBT）必须带引爆器坐标 DetX，否则退出重进就丢绑定；
+     * 而客户端进服时用的是 getUpdateTag()，readFromNBT 必须把 Linked/Charge 这些
+     * 同步字段读进去 —— 旧代码无条件清成 false，导致服务端没变化不再发包，屏幕永远"未接入"。
+     */
+    private static void setField(Object target, String name, Object value) {
+        try {
+            java.lang.reflect.Field f = null;
+            for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    f = c.getDeclaredField(name);
+                    break;
+                } catch (NoSuchFieldException ignored) {
+                    // 继续找父类
+                }
+            }
+            if (f != null) {
+                f.setAccessible(true);
+                f.set(target, value);
+            }
+        } catch (Throwable ignored) {
+            // 测试辅助：失败就让断言抓出来
+        }
+    }
+
+    private static void testDetonatorTerminalNbt() {
+        net.minecraft.tileentity.TileEntity.register("jiezhimod:detonator_terminal",
+                com.jiezhimod.block.TileDetonatorTerminal.class);
+        net.minecraft.util.math.BlockPos det = new net.minecraft.util.math.BlockPos(117, 72, 385);
+        com.jiezhimod.block.TileDetonatorTerminal server =
+                new com.jiezhimod.block.TileDetonatorTerminal();
+        server.bindDetonator(det);
+        setField(server, "linked", Boolean.TRUE);
+        setField(server, "codeSet", Boolean.TRUE);
+        setField(server, "pulserOn", Boolean.TRUE);
+        setField(server, "charge", Long.valueOf(25000000000000L));
+
+        // 1) 存档 NBT：必须含 DetX/Y/Z
+        net.minecraft.nbt.NBTTagCompound save = server.writeToNBT(new net.minecraft.nbt.NBTTagCompound());
+        check("终端：存档NBT带引爆器坐标 DetX/Y/Z",
+                save.hasKey("DetX") && save.getInteger("DetX") == 117
+                        && save.getInteger("DetY") == 72 && save.getInteger("DetZ") == 385);
+        com.jiezhimod.block.TileDetonatorTerminal reload =
+                new com.jiezhimod.block.TileDetonatorTerminal();
+        reload.readFromNBT(save);
+        check("终端：读盘后引爆器绑定还在（不再未接入）", det.equals(reload.detonatorPos()));
+
+        // 2) 同步标签（客户端进服区块数据走这条）：服务端状态必须被客户端读回来
+        net.minecraft.nbt.NBTTagCompound tag = server.getUpdateTag();
+        com.jiezhimod.block.TileDetonatorTerminal client =
+                new com.jiezhimod.block.TileDetonatorTerminal();
+        client.readFromNBT(tag);
+        check("终端：getUpdateTag 读回 linked/codeSet/pulserOn/charge",
+                client.linked() && client.codeSet() && client.pulserOn()
+                        && client.charge() == 25000000000000L);
+        // 反例保护：旧代码把 linked 清成 false 后，同步标签里也不会有状态
+        check("终端：同步标签含 Linked 键（客户端才能读到）", tag.getBoolean("Linked"));
     }
 
     /**
@@ -2386,29 +2511,35 @@ public class SelfTest {
         check("反例：+tilt 会让屏幕仰望天花板（故必须用负号）",
                 ScreenStructure.tiltedNormal(ScreenStructure.tiltDegrees(2))[1] > 0.0F);
 
-        // 复刻渲染器的变换序列 translate(0,HH,0) -> rotate(-tilt) -> translate(0,-HH,0)，
-        // 验证它的旋转轴确实落在 y = HH（屏幕顶边）那条线上：
+        // 复刻渲染器的变换序列 translate(0,OY,0) -> rotate(-tilt) -> translate(0,-OY,0)，
+        // 验证旋转轴落在 y = OY（面板外沿上边，正好在铰链梁里）：
         // 顶边上的点必须原地不动，否则吊架与屏幕之间会露出接缝。
         final float hh = ScreenStructure.ROWS / 2.0F;
+        final float oy = ScreenStructure.PANEL_HALF_H;
         boolean hingeFixed = true;
         boolean lowerSwings = true;
         for (int step = 0; step < ScreenStructure.TILT_STEPS; step++) {
             float deg = -ScreenStructure.tiltDegrees(step);
             for (float x = -1.5F; x <= 1.5F; x += 0.5F) {
-                // 顶边上的点
-                float[] rel = ScreenStructure.rotateX(x, hh - hh, 0.0F, deg);
+                // 面板上沿（y = OY）相对转轴的点
+                float[] rel = ScreenStructure.rotateX(x, oy - oy, 0.0F, deg);
                 if (Math.abs(rel[1]) > 1e-5F || Math.abs(rel[2]) > 1e-5F) {
                     hingeFixed = false;
                 }
-                // 下边缘必须往背后退让（这是"低头"的正确表现，配备 player 在下方仰视）
-                float[] low = ScreenStructure.rotateX(x, -hh - hh, 0.0F, deg);
+                // 下边缘必须往背后退让（这是"低头"的正确表现，配合玩家在下方仰视）
+                float[] low = ScreenStructure.rotateX(x, -oy - oy, 0.0F, deg);
                 if (step > 0 && low[2] <= 0.0F) {
                     lowerSwings = false;
                 }
             }
         }
-        check("绕顶边倾斜时屏幕上边缘保持不动（吊架不露缝）", hingeFixed);
+        check("绕面板上沿倾斜时屏幕上边缘保持不动（吊架不露缝）", hingeFixed);
         check("下边缘随倾角向后退让（屏幕上边缘贴近天花板）", lowerSwings);
+        // v5.9.2：倾角上限收到 30°，下沿退让不超过 1.4 格，屏幕不会再像平躺的大板子
+        check("倾斜上限 30 度（面板不甩出占位范围）",
+                ScreenStructure.tiltDegrees(ScreenStructure.TILT_STEPS - 1) == 30.0F
+                        && 2.0F * oy * (float) Math.sin(Math.toRadians(30.0)) <= 1.40F);
+        check("面板上沿在吊架之内（OY <= HH）", oy <= hh);
     }
 
     /**

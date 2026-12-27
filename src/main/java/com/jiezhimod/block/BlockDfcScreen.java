@@ -34,8 +34,8 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  *
  * 【放置】放下任意一格会自动铺满 4x3；空间不够则整体取消并返还物品。
  * 【拆除】破坏任意一格（控制器或占位块），整个结构一起消失，掉 1 个物品。
- * 【朝向】正面朝向玩家。
- * 【下倾角】由放置瞬间的视线俯仰决定（低头放 = 更往下倾），存在方块实体里。
+ * 【朝向】正面水平朝向**玩家所在位置**（不是玩家视线方向）。
+ * 【下倾角】按玩家眼睛与屏幕转轴的相对位置（落差 / 水平距离）计算，见 ScreenStructure.tiltTowardPlayer。
  * 【渲染】方块自身不画模型（getRenderType = INVISIBLE），全部交给 TESR ——
  *   面板要按玩家放置的角度整体倾斜，静态 JSON 模型表达不了这个自由度。
  *
@@ -103,7 +103,9 @@ public class BlockDfcScreen extends BlockContainer {
     public IBlockState getStateForPlacement(World world, BlockPos pos, EnumFacing facing,
                                             float hitX, float hitY, float hitZ, int meta,
                                             EntityLivingBase placer, EnumHand hand) {
-        EnumFacing f = placer.getHorizontalFacing().getOpposite();
+        // 【朝向看玩家站的位置，不看视线】正面指向玩家当前所在的那一侧（见 facingTowardPlayer）
+        EnumFacing f = ScreenStructure.facingTowardPlayer(pos, placer.posX, placer.posZ,
+                placer.getHorizontalFacing().getOpposite());
         if (f.getAxis() == EnumFacing.Axis.Y) {
             f = EnumFacing.NORTH;
         }
@@ -134,8 +136,15 @@ public class BlockDfcScreen extends BlockContainer {
         TileEntity te = world.getTileEntity(pos);
         if (te instanceof TileDfcScreen) {
             TileDfcScreen t = (TileDfcScreen) te;
-            // 下倾角取放置瞬间的视线俯仰
-            t.setTilt(ScreenStructure.tiltFromPitch(placer.rotationPitch));
+            // 【下倾角看相对位置，不看玩家视线俯仰】
+            // 转轴 = 屏幕上沿（part0 方块顶面）；玩家眼睛越低 / 离屏越近，屏幕下倾越多，
+            // 使屏幕法线正对玩家眼睛。见 ScreenStructure.tiltTowardPlayer。
+            double[] c = ScreenStructure.centerXZ(pos, f);
+            double relX = placer.posX - c[0];
+            double relZ = placer.posZ - c[1];
+            double dist = relX * f.getFrontOffsetX() + relZ * f.getFrontOffsetZ();
+            double eyeY = placer.posY + placer.getEyeHeight();
+            t.setTilt(ScreenStructure.tiltTowardPlayer(pos.getY() + 1.0D, eyeY, dist));
             // 放好就直接开机。原来默认是关机，而关机画面几乎全黑，
             // 玩家从下面抬头只看到一块黑板，完全不知道这东西是块屏、更不知道要右键。
             t.powerOn();
